@@ -355,3 +355,11 @@ pre.log { max-height: 360px; overflow: auto; background: #000; padding: 12px; bo
   .char-detail .viewer { border-radius: var(--r-xl) var(--r-xl) 0 0; min-height: 320px; }
   .top-nav a { padding: 0 8px; }
 }
+
+.fps-row { display: flex; align-items: center; gap: 10px; }
+.fps-row small { color: var(--dim); font-size: 11px; }
+.fps-select { height: 34px; padding: 0 10px; border-radius: var(--r-md); background: var(--w5); border: 1px solid var(--w10); color: var(--text); }
+.fps-select option { background: #1b1b1f; }
+.retime-info { padding: 10px 12px; border-radius: var(--r-md); background: var(--w5); font-size: 12px; line-height: 1.7; color: var(--w80); display: flex; flex-direction: column; gap: 2px; }
+.retime-info summary { cursor: pointer; color: var(--muted); margin-top: 4px; }
+.retime-info .fine { font-size: 11px; color: var(--dim); word-break: break-word; }

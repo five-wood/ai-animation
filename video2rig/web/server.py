@@ -284,9 +284,14 @@ def outputs(p: str):
         if summary and summary.get("status") == "needs_review":
             # Files from an older successful run may remain on disk; don't offer them as current.
             files = [f for f in files if f in ("check.json", "diagnostics.json", "diagnostic.mp4", "reading.npz", "summary.json")]
+        retime = jload(os.path.join(o, "retime.json")) if "retime.json" in files else None
+        if isinstance(retime, dict):
+            # The per-target-frame time table can be long; the list only needs the summary.
+            retime = {k: v for k, v in retime.items() if k != "source_time_of_target_frame"}
         res.append({"name": n, "files": files, "summary": summary,
                     "diagnostics": jload(os.path.join(o, "diagnostics.json")),
                     "stability": jload(os.path.join(o, "stability.json")),
+                    "retime": retime,
                     "check": {k: v for k, v in (jload(os.path.join(o, "check.json"), {}) or {}).items()
                               if not isinstance(v, list)},
                     "has_keyframes": has_keyframes,
@@ -369,6 +374,91 @@ def save_out_keyframes(p: str, name: str, body: dict):
         return keyframes_store.save_artist(o, body, jload(os.path.join(o, "summary.json")))
     except keyframes_store.KeyframeError as e:
         raise HTTPException(e.status, e.detail)
+
+
+# ----------------------------------------------------------------------------- frame-rate conversion
+RETIME_FPS = (24.0, 25.0, 30.0, 48.0, 50.0, 60.0)
+RETIME_KEYS = ("detect", "artist", "auto", "none")
+MAX_RETIME_LIST = 500
+
+
+def _retime_module():
+    from v2r import retime as rt  # numpy only; imported lazily so the server starts without it
+    return rt
+
+
+def retime_request(p, name, args):
+    """Validate {target_fps, keys, unlock, lock} for one result -> normalised args + rows.
+
+    Keyframe files come from the result itself or, for a stabilize / contact copy (which does not
+    copy them), from the result it was made from; the frame numbering must match."""
+    rt = _retime_module()
+    o = result_dir(p, name)
+    summary = jload(os.path.join(o, "summary.json"), {}) or {}
+    sfps, T = summary.get("fps"), summary.get("frames")
+    if not (isinstance(sfps, (int, float)) and not isinstance(sfps, bool) and sfps > 0
+            and isinstance(T, int) and not isinstance(T, bool) and T >= 2):
+        raise HTTPException(400, "这个结果的 summary.json 没有帧率或帧数，不能换算帧率")
+    sfps = float(sfps)
+    keys_from = rt.keyframe_source(proj_dir(p), name)
+    try:
+        rt.check_keyframe_source(proj_dir(p), name, keys_from, T, sfps)
+    except ValueError as e:
+        raise HTTPException(400, f"关键帧来源与这个结果的帧号不一致：{e}")
+    ko = result_dir(p, keys_from)
+    try:
+        target = float(args.get("target_fps", 30))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "目标帧率无效")
+    if target not in RETIME_FPS:
+        raise HTTPException(400, f"目标帧率只能是 {', '.join(f'{x:g}' for x in RETIME_FPS)}")
+    keys = args.get("keys", "detect")
+    if keys not in RETIME_KEYS:
+        raise HTTPException(400, "keys 只能是 detect / artist / auto / none")
+    unlock, lock = args.get("unlock", []) or [], args.get("lock", []) or []
+    if not isinstance(unlock, list) or not all(isinstance(x, str) and NAME_RE.fullmatch(x) for x in unlock):
+        raise HTTPException(400, "unlock 必须是关键帧 id 列表")
+    if not isinstance(lock, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in lock):
+        raise HTTPException(400, "lock 必须是整数帧号列表")
+    if len(unlock) > MAX_RETIME_LIST or len(lock) > MAX_RETIME_LIST:
+        raise HTTPException(400, f"列表不能超过 {MAX_RETIME_LIST} 项")
+    try:
+        _, key_file, rows = rt.load_locked_frames(ko, keys)
+    except ValueError as e:
+        raise HTTPException(400, f"没有可用的关键帧文件：{e}")
+    except Exception as e:  # broken JSON
+        raise HTTPException(400, f"关键帧文件无法读取：{e}")
+    unknown = sorted(set(unlock) - {str(r.get("id")) for r in rows})
+    if unknown:
+        raise HTTPException(400, f"这些关键帧不在 {key_file or '关键帧文件'} 里：{', '.join(unknown[:5])}（候选或标注可能已更新，请刷新）")
+    if abs(sfps - target) < 1e-9:
+        raise HTTPException(400, f"这个结果已经是 {target:g} fps，不需要换算")
+    bad = [x for x in lock if not 0 <= x <= T - 1]
+    if bad:
+        raise HTTPException(400, f"额外锁定的帧号超出范围 0–{T - 1}：{bad[:5]}")
+    outside = [r["frame"] for r in rows if not 0 <= r["frame"] <= T - 1]
+    if outside:
+        raise HTTPException(400, f"关键帧文件里有超出 0–{T - 1} 的帧号：{outside[:5]}")
+    return {"target_fps": target, "keys": keys, "unlock": sorted(set(unlock)), "lock": sorted(set(lock)),
+            "keys_from": keys_from}, key_file, rows, sfps, int(T)
+
+
+@app.post("/api/projects/{p}/out/{name}/retime/preview")
+def retime_preview(p: str, name: str, body: dict):
+    """Timing plan only (no motion read, no files written): which keyframes stay exact, where they land,
+    how much each segment between them is sped up or slowed down."""
+    o = result_dir(p, name)
+    if not isinstance(body, dict):
+        raise HTTPException(400, "body must be an object")
+    args, key_file, rows, sfps, T = retime_request(p, name, body)
+    rt = _retime_module()
+    out = rt.preview(T, sfps, args["target_fps"], rows, args["unlock"], args["lock"])
+    # "keys" in the response is the per-keyframe list from rt.preview; the request mode is keys_mode.
+    out.update({"source": name, "source_fps": sfps, "source_frames": T, "keyframe_file": key_file,
+                "keyframe_source": args["keys_from"], "keys_mode": args["keys"], "target_fps": args["target_fps"],
+                "unlock": args["unlock"], "lock": args["lock"],
+                "has_motion": os.path.isfile(os.path.join(o, "motion.npz"))})
+    return out
 
 
 # ----------------------------------------------------------------------------- inputs / uploads
@@ -545,6 +635,16 @@ class Jobs:
             return base + [p, a["source"], "--name", a["name"], "--cutoff", str(a.get("cutoff", 1.5))]
         if j["cmd"] == "keyframes":
             return [PY, KEYFRAME_SCRIPT, p, a["name"]]
+        if j["cmd"] == "retime":
+            argv = base + [p, a["source"], "--name", a["name"], "--fps", f"{float(a['target_fps']):g}",
+                           "--keys", a.get("keys", "detect")]
+            if a.get("keys_from") and a["keys_from"] != a["source"]:
+                argv += ["--keys-from", a["keys_from"]]
+            if a.get("unlock"):
+                argv += ["--unlock", ",".join(a["unlock"])]
+            if a.get("lock"):
+                argv += ["--lock", ",".join(str(x) for x in a["lock"])]
+            return argv
         if j["cmd"] == "animate":
             argv = base + [p, a["video"], "--name", a.get("name") or os.path.splitext(os.path.basename(a["video"]))[0]]
             if a.get("swap"):
@@ -653,7 +753,7 @@ def capabilities():
 async def new_job(body: dict):
     project = safe_name(body.get("project", ""))
     cmd = body.get("cmd")
-    if cmd not in ("pipeline", "prepare", "gen", "train", "exam", "animate", "stabilize", "keyframes"):
+    if cmd not in ("pipeline", "prepare", "gen", "train", "exam", "animate", "stabilize", "keyframes", "retime"):
         raise HTTPException(400, "unknown cmd")
     args = body.get("args", {}) or {}
     if not isinstance(args, dict):
@@ -732,6 +832,25 @@ async def new_job(body: dict):
         if os.path.isfile(os.path.join(o, keyframes_store.AUTO_FILE)) and args.get("replace") is not True:
             raise HTTPException(409, "这个结果已有候选关键帧。重新生成会替换候选（旧文件会保留为历史版本），请确认后再提交。")
         args = {"name": name, "replace": args.get("replace") is True}
+    if cmd == "retime":
+        # Frame-rate conversion of one existing result into a NEW result (CPU + Blender export).
+        src = safe_name(args.get("source", ""))
+        o = result_dir(project, src)
+        if not os.path.isfile(os.path.join(o, "motion.npz")):
+            raise HTTPException(400, "这个结果没有 motion.npz（求解动作），不能换算帧率")
+        norm, _, rows, sfps, T = retime_request(project, src, args)
+        out_name = safe_name(args.get("name") or f"{src}_{norm['target_fps']:g}fps")
+        if out_name == src:
+            raise HTTPException(400, "请使用新名称，不能覆盖源结果")
+        if os.path.exists(os.path.join(PROJ, project, "out", out_name)):
+            raise HTTPException(409, "结果名称已存在，请换一个名称以保留原结果")
+        rt = _retime_module()
+        collisions = rt.find_collisions(T, sfps, norm["target_fps"], rt.choose_anchors(rows, norm["unlock"], norm["lock"]))
+        if collisions:
+            c = collisions[0]
+            raise HTTPException(400, f"视频帧 {c['frames'][0]} 和 {c['frames'][1]} 会落到同一个目标帧 {c['target_frame']}，"
+                                     f"请取消锁定其中一个（共 {len(collisions)} 处冲突）")
+        args = {"source": src, "name": out_name, **norm}
     return JOBS.add(project, cmd, args)
 
 

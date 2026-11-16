@@ -109,7 +109,7 @@ export function initRunPage(options) {
     }
     return '';
   }
-  function taskInput(task) { return taskCommand(task) === 'stabilize' ? task?.args?.source || '' : basename(task?.args?.video); }
+  function taskInput(task) { return ['stabilize', 'retime'].includes(taskCommand(task)) ? task?.args?.source || '' : basename(task?.args?.video); }
   function currentTaskRows() { return [...taskRecords.values()].filter(task => task.project === activeName); }
   function projectMutationTask() { return currentTaskRows().find(taskActive); }
 

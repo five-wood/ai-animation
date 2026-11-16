@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { initRetimePanel } from "./retime-panel.js?v=retime-v1";
 
 const CHART_HEIGHT = 160;
 const positive = (n) => Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : 0;
@@ -27,7 +28,7 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
       <aside class="panel result-sidebar" aria-labelledby="outListTitle">
         <div class="toolbar"><h2 id="outListTitle">动画结果</h2><button id="outRefresh" type="button" aria-label="刷新动画结果">刷新</button></div>
         <label class="field" for="outSearch">搜索结果<input id="outSearch" type="search" placeholder="按名称搜索" autocomplete="off"></label>
-        <label class="field" for="outFilter">筛选<select id="outFilter"><option value="all">全部结果</option><option value="review">需要复核</option><option value="passed">几何检查通过</option><option value="delivery">有交付文件</option><option value="stable">稳定副本</option></select></label>
+        <label class="field" for="outFilter">筛选<select id="outFilter"><option value="all">全部结果</option><option value="review">需要复核</option><option value="passed">几何检查通过</option><option value="delivery">有交付文件</option><option value="stable">稳定副本</option><option value="retimed">帧率换算副本</option></select></label>
         <p id="outCount" class="hint" role="status" aria-live="polite"></p>
         <div id="outList" class="list" aria-label="动画结果列表"></div>
       </aside>
@@ -84,10 +85,13 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
             </form>
             <p id="outStableState" class="run-notice" role="status"></p>
           </details>
+          <details id="outRetimeDetails" class="panel advanced retime-panel"></details>
         </article>
       </div>
     </div>`;
   const el = Object.fromEntries([...host.querySelectorAll("[id]")].map((node) => [node.id, node]));
+  // Own sub-panel; its ids are not in `el` (they are created after the scan above).
+  const retime = el.outRetimeDetails ? initRetimePanel({ details: el.outRetimeDetails, api, submit, notify }) : null;
   const desired = new Map();
   const pendingCopies = new Set();
   let project = null;
@@ -366,6 +370,7 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
     el.outDiagnostics.open = false;
     el.outStableDetails.open = false;
     el.outStableState.textContent = "";
+    retime?.clear();
     el.outMainExport.removeAttribute("href");
     el.outMainExport.hidden = true;
     setNotice(el.outAssetNotice, "");
@@ -574,12 +579,13 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
       if (filter === "passed") return o.check?.same_move === true && o.summary?.status !== "needs_review";
       if (filter === "delivery") return safeFiles(o.files).some((f) => /\.(fbx|bvh|blend)$/i.test(f));
       if (filter === "stable") return Boolean(o.stability || o.summary?.stabilized_from);
+      if (filter === "retimed") return Boolean(o.retime || o.summary?.retimed_from);
       return true;
     });
     el.outCount.textContent = `${outputs.length} 个结果${shown.length !== outputs.length ? ` · 筛选后 ${shown.length} 个` : ""}`;
     el.outList.innerHTML = shown.length ? shown.map((o) => {
       const [label, kind] = checkLabel(o);
-      return `<button type="button" class="item ${o.name === selected ? "sel" : ""}" data-out-name="${esc(o.name)}" aria-pressed="${o.name === selected}" style="display:block;width:100%;text-align:left"><strong>${esc(o.name)}</strong><span class="badge ${kind}">${esc(label)}</span><span class="hint" style="display:block">${esc(o.summary?.frames ?? "–")} 帧 · 重投影 ${fmt(o.summary?.reproj_px_median)} px${o.stability ? " · 稳定副本" : ""}</span></button>`;
+      return `<button type="button" class="item ${o.name === selected ? "sel" : ""}" data-out-name="${esc(o.name)}" aria-pressed="${o.name === selected}" style="display:block;width:100%;text-align:left"><strong>${esc(o.name)}</strong><span class="badge ${kind}">${esc(label)}</span><span class="hint" style="display:block">${esc(o.summary?.frames ?? "–")} 帧${o.summary?.fps ? ` @ ${esc(fmt(o.summary.fps, o.summary.fps % 1 ? 3 : 0))} fps` : ""} · 重投影 ${fmt(o.summary?.reproj_px_median)} px${o.stability ? " · 稳定副本" : ""}${o.retime || o.summary?.retimed_from ? " · 帧率换算" : ""}</span></button>`;
     }).join("") : '<p class="empty-state">没有符合筛选的结果。</p>';
     for (const button of el.outList.querySelectorAll("button[data-out-name]")) button.addEventListener("click", () => select(button.dataset.outName));
   }
@@ -615,6 +621,16 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
       rows.push(["稳定副本", `源：${st.source ?? "–"} · ${fmt(st.cutoff_hz)} Hz · 旋转二阶变化 RMS 减少 ${before && Number.isFinite(after) ? fmt(100 * (1 - after / before), 1) : "–"}%`]);
       rows.push(["动作保留（相对原求解）", `根部高度幅度 ${st.root_height_range_ratio == null ? "–" : fmt(100 * st.root_height_range_ratio, 1)}% · 低位中心时刻变化 ${fmt(st.low_hold_centre_shift_seconds, 3)} s；不是与真值比较`]);
       rows.push(["稳定性指标说明", "衡量平滑度，不衡量动作真值精度；未增加脚锁地。"]);
+    }
+    const rt = o.retime;
+    if (rt || s.retimed_from) {
+      const segs = Array.isArray(rt?.segments) ? rt.segments : [];
+      const worst = segs.reduce((m, x) => Math.abs(x.playback_speed - 1) > Math.abs(m - 1) ? x.playback_speed : m, 1);
+      rows.push(["帧率换算", `源：${rt?.source ?? s.retimed_from ?? "–"} · ${fmt(rt?.source_fps ?? s.source_fps, 0)} → ${fmt(rt?.target_fps ?? s.fps, 0)} fps · ${rt?.source_frames ?? "–"} → ${rt?.target_frames ?? s.frames ?? "–"} 帧`]);
+      if (rt) {
+        rows.push(["锁定关键帧", `${rt.locked?.length ?? "–"} 个（含首尾，${rt.keyframe_file || "无关键帧文件"}${rt.unlocked_keyframe_ids?.length ? `，未锁 ${rt.unlocked_keyframe_ids.length} 个` : ""}）：原始姿势逐帧保留，时间最多挪动 ${fmt(rt.locked_shift_ms_max, 1)} ms`]);
+        rows.push(["关键帧之间的节奏", `最大变化 ${worst >= 1 ? "加快" : "放慢"} ${fmt(Math.abs(worst - 1) * 100, 0)}%；关节限位修正 ${rt.joints_clipped_to_limits ?? 0} 处。对照表见 keyframes_retimed.json。`]);
+      }
     }
     const d = o.diagnostics;
     if (d) {
@@ -715,6 +731,7 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
     el.outStableRun.disabled = !files.includes("motion.npz");
     el.outStableName.disabled = el.outStableCutoff.disabled = !files.includes("motion.npz");
     el.outStableState.textContent = files.includes("motion.npz") ? `源结果：${o.name}。副本不会覆盖源结果。` : "此结果没有 motion.npz 求解动作，不能生成稳定副本。";
+    retime?.show({ project, output: o, outputs });
     setMode(initialMode);
     updateTimeline();
     loadCurve(version);

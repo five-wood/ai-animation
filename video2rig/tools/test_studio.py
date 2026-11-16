@@ -93,6 +93,28 @@ e = wait(u, f'/api/works/{w["id"]}/exports', lambda x: x[0]['status'] in ('done'
 check(e['status'] == 'done' and u.get(e['url']).status_code == 200, 'keyframe export download')
 check(other.get(e['url']).status_code == 404, 'other user cannot download export')
 
+# ---- frame-rate conversion on export (24 fps video -> 30 fps for 3ds Max)
+rp = u.get(f'/api/works/{w["id"]}/retime?fps=30').json()
+check(not rp['same'] and rp['source_fps'] == 24 and rp['target_fps'] == 30 and rp['target_frames'] == 241, f'retime preview {rp.get("target_frames")}')
+check(rp['kept'] == rp['keys'] == len(keys) and rp['merged'] == [] and rp['max_shift_ms'] <= 1000 / 60 + 1e-6, 'all saved keys kept at 24->30')
+check(all(k['target'] == (k['frame'] * 30 + 12) // 24 for k in rp['key_frames']), 'key -> target frame mapping')
+check(u.get(f'/api/works/{w["id"]}/retime?fps=24').json()['same'], 'same fps reported as no change')
+check(u.get(f'/api/works/{w["id"]}/retime?fps=29').status_code == 400, 'unsupported fps rejected')
+check(other.get(f'/api/works/{w["id"]}/retime?fps=30').status_code == 404, 'other user cannot preview')
+check(u.post(f'/api/works/{w["id"]}/exports', json={'format': 'fbx', 'range': 'full'}).status_code == 400, 'full export at video fps is a direct download')
+e = u.post(f'/api/works/{w["id"]}/exports', json={'format': 'fbx', 'interp': 'smooth', 'fps': 30}).json()
+check(e['kind'] == 'keys' and e['options']['fps'] == 30, 'keys export at 30 fps queued')
+e = wait(u, f'/api/works/{w["id"]}/exports', lambda x: x[0]['status'] in ('done', 'failed'))[0]
+dl = u.get(e['url'])
+check(e['status'] == 'done' and dl.status_code == 200 and '30fps' in dl.headers.get('content-disposition', ''), 'keys export 30 fps download')
+e = u.post(f'/api/works/{w["id"]}/exports', json={'format': 'bvh', 'range': 'full', 'fps': 30}).json()
+check(e['kind'] == 'full', 'full bvh export at 30 fps queued')
+e = wait(u, f'/api/works/{w["id"]}/exports', lambda x: x[0]['status'] in ('done', 'failed'))[0]
+check(e['status'] == 'done' and u.get(e['url']).status_code == 200, 'full 30 fps download')
+ex_dir = os.path.join(os.environ.get('V2R_ROOT', ''), 'studio', 'exports', f'e{e["id"]}')
+rj = json.load(open(os.path.join(ex_dir, 'retime.json'), encoding='utf-8')) if os.path.isdir(ex_dir) else {}
+check(rj.get('target_frames') == 241 and rj.get('fk_check_max', 1) < 1e-4, 'retimed motion written (numpy retime ran)')
+
 # needs_review path + forced retry
 with open(VIDEO, 'rb') as f:
     vid2 = u.post(f'/api/characters/{char["id"]}/videos', files={'file': ('bad_clip.mp4', f, 'video/mp4')}).json()['id']

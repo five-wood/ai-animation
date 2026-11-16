@@ -97,8 +97,10 @@ const THREE = {
   },
   LoopOnce: 1,
 };
+const retimeCalls = [];
 const context = {
   THREE,
+  initRetimePanel: () => ({ show: (a) => retimeCalls.push(["show", a.output?.name]), clear: () => retimeCalls.push(["clear"]) }),
   GLTFLoader: class { load(url, success, progress, error) { glbLoads.push({ url, success, error }); } },
   OrbitControls: class { constructor() { this.target = {}; } addEventListener() {} update() {} dispose() {} },
   document: { hidden: false, querySelector: () => host, getElementById: () => tab, addEventListener() {} },
@@ -145,6 +147,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
   requests[0].resolve([output("old")]);
   await staleList;
   assert.equal(host.nodes.outTitle.textContent, "B1", "stale project response must not render");
+  assert.deepEqual(retimeCalls.filter((c) => c[0] === "show").map((c) => c[1]), ["B1"], "retime panel follows the shown result only");
 
   host.nodes.outVideo.duration = 3;
   host.nodes.outVideo.onloadedmetadata();

@@ -1,8 +1,8 @@
 // 动作制作台: reference + video upload + generate (left), preview / keyframes timeline (centre),
 // works / keyframes / export (right).
-import { api, upload, h, clear, toast, errorText, modal, confirmBox, statusBadge, fmtTime, fmtSize, dropZone, lightbox, ICON } from "./util.js?v=9";
-import { createViewer } from "./viewer-safe.js?v=9";
-import * as K from "/kf-core.js?v=9";
+import { api, upload, h, clear, toast, errorText, modal, confirmBox, statusBadge, fmtTime, fmtSize, dropZone, lightbox, ICON } from "./util.js?v=10";
+import { createViewer } from "./viewer-safe.js?v=10";
+import * as K from "/kf-core.js?v=10";
 
 const ACTIVE = ["waiting", "queued", "running"];
 const ORIGIN_LABEL = { auto: "自动", ladder: "过渡", artist: "手动" };
@@ -37,6 +37,7 @@ export function openBench(container, { characterId, workId, config }) {
     char: null, works: [], work: null, video: null, tab: "works", mode: "compare",
     view: null, st: null, rev: 0, saved: null, sel: null, saveTimer: 0, saving: false,
     viewer: null, idleViewer: null, rendered: "", alive: true, poll: 0, exportFmt: "fbx", exportRange: "full", interp: "smooth",
+    exportFps: "source", retimeInfo: null, retimeKey: "",
     undo: [], redo: [],
   };
   const P = { t: 0, playing: false, fps: 24, frames: 0, raf: 0, last: 0, clipStart: 0, modelDur: 0 };
@@ -420,9 +421,16 @@ export function openBench(container, { characterId, workId, config }) {
     const fmts = [["fbx", "FBX", "推荐 · 3ds Max / Maya / Unity / UE，带模型和贴图"], ["glb", "GLB", "网页、Blender、通用 3D 查看器"], ["bvh", "BVH", "只有骨骼，每一帧都是关键帧（格式限制）"]];
     const nKeys = S.st?.keyframes.length || 0;
     if (S.exportFmt === "bvh" && S.exportRange === "keys") S.exportRange = "full";
+    const vfps = Math.round((w.fps || P.fps || 24) * 1000) / 1000;
+    if (S.exportFps !== "source" && Number(S.exportFps) === vfps) S.exportFps = "source";
+    const retimed = S.exportFps !== "source";
     const radio = (name, value, cur, title, sub, on) => h("label.radio-line", h("input", { type: "radio", name, value, checked: value === cur, onchange: on }), h("span", h("b", title), h("small", sub)));
-    const doBtn = h("button.btn.primary.lg.block", { onclick: doExport }, h("span", { html: ICON.download }), "导出并下载");
+    const doBtn = h("button.btn.primary.lg.block", { onclick: doExport }, h("span", { html: ICON.download }), retimed ? `换算成 ${S.exportFps} 帧/秒并导出` : "导出并下载");
     const recent = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
+    const fpsChoices = [["source", `和视频一样（${vfps}）`], ...[30, 25, 24, 60, 50, 48].filter((f) => f !== vfps).map((f) => [String(f), f === 30 ? "30（3ds Max 默认）" : String(f)])];
+    const fpsSelect = h("select.fps-select", { "aria-label": "导出帧率", onchange: (ev) => { S.exportFps = ev.target.value; drawExport(); } },
+      fpsChoices.map(([k, l]) => h("option", { value: k, selected: k === S.exportFps }, l)));
+    const retimeBox = h("div.retime-info", { hidden: !retimed });
     clear(rightBody,
       h("div.mini-label", "文件格式"),
       fmts.map(([k, t, s]) => h(`button.export-opt${S.exportFmt === k ? ".on" : ""}`, { disabled: !w.files?.[k], onclick: () => { S.exportFmt = k; drawExport(); } },
@@ -435,13 +443,45 @@ export function openBench(container, { characterId, workId, config }) {
       S.exportRange === "keys" && h("div.seg", { style: { alignSelf: "flex-start" } },
         [["smooth", "平滑过渡"], ["linear", "直线过渡"]].map(([k, l]) => h("button", { "aria-pressed": String(S.interp === k), onclick: () => { S.interp = k; drawExport(); } }, l))),
       S.exportRange === "keys" && nKeys < 2 && h("div.note.warn", "至少需要 2 个关键帧。请先到“关键帧”里自动标记或手动添加。"),
+      h("div.mini-label", "帧率（帧/秒）"),
+      h("div.fps-row", fpsSelect, h("small", retimed ? "动作时长不变，按新帧率重新取样" : "AI 视频一般是 24 帧/秒")),
+      retimeBox,
       w.forced && h("div.note.warn", "这是预览版动画（原视频没有通过检查），动作可能不准确。"),
       doBtn, recent);
-    if (S.exportRange === "keys") loadExports(recent);
+    if (retimed) loadRetime(retimeBox, Number(S.exportFps));
+    loadExports(recent);
+  }
+  // Plain-language summary of what a frame-rate change does to this work (server: v2r/retime.py).
+  async function loadRetime(box, fps) {
+    const key = `${S.work.id}:${fps}:${S.rev}:${K.signature(S.st || { keyframes: [] })}`;
+    const render = (r) => {
+      if (!r || r.same) { box.hidden = true; return; }
+      const speed = Math.round(r.max_speed_change * 100);
+      const items = [
+        h("div", `${r.frames} 帧 → ${r.target_frames} 帧，时长不变（${r.seconds.toFixed(2)} 秒）`),
+        r.keys ? h("div", `${r.kept} 个关键帧保留原来的姿势，落在 ${r.target_fps} 帧/秒的整数帧上（最多前后挪 ${r.max_shift_ms.toFixed(0)} 毫秒）`) : h("div", "没有关键帧，整段按时间均匀换算"),
+        r.merged.length ? h("div", `${r.merged.length} 处关键帧挨得太近，换算后落到同一帧，只保留更重要的那个（第 ${r.merged.slice(0, 4).map((m) => m.frame).join("、")} 帧）`) : null,
+        speed > 15 ? h("div", `关键帧很密的地方节奏会有 ${speed}% 以内的快慢变化`) : null,
+      ].filter(Boolean);
+      const keyLine = r.key_frames?.length ? h("details", h("summary", "关键帧对应的新帧号"),
+        h("div.fine", r.key_frames.map((k) => `${k.frame}→${k.target}`).join("  "))) : null;
+      clear(box, items, keyLine);
+      box.hidden = false;
+    };
+    if (S.retimeKey === key && S.retimeInfo) return render(S.retimeInfo);
+    clear(box, h("div.fine", "正在计算…"));
+    try {
+      // The server reads the saved keyframes: save pending edits first so the summary matches the export.
+      if (S.st && S.saved !== K.signature(S.st)) { clearTimeout(S.saveTimer); await saveKeys(); }
+      const r = await api(`/api/works/${S.work.id}/retime?fps=${fps}`);
+      S.retimeInfo = r; S.retimeKey = key;
+      if (box.isConnected) render(r);
+    } catch (ex) { if (box.isConnected) clear(box, h("div.note.warn", errorText(ex))); }
   }
   async function doExport(e) {
     const w = S.work;
-    if (S.exportRange === "full") {
+    const retimed = S.exportFps !== "source";
+    if (S.exportRange === "full" && !retimed) {
       triggerDownload(`/api/works/${w.id}/download/${S.exportFmt}`);
       toast("开始下载", "ok");
       return;
@@ -449,9 +489,9 @@ export function openBench(container, { characterId, workId, config }) {
     e.currentTarget.disabled = true;
     try {
       clearTimeout(S.saveTimer);
-      await saveKeys();
-      await api(`/api/works/${w.id}/exports`, { method: "POST", body: { format: S.exportFmt, interp: S.interp } });
-      toast("正在导出，完成后会自动下载", "ok");
+      if (S.st) await saveKeys();
+      await api(`/api/works/${w.id}/exports`, { method: "POST", body: { format: S.exportFmt, interp: S.interp, range: S.exportRange, fps: retimed ? Number(S.exportFps) : null } });
+      toast(retimed ? `正在换算成 ${S.exportFps} 帧/秒，完成后会自动下载` : "正在导出，完成后会自动下载", "ok");
       S.autoDownload = true;
       drawExport();
       schedulePoll(1500);
@@ -464,8 +504,10 @@ export function openBench(container, { characterId, workId, config }) {
     const running = list.some((x) => ["waiting", "running"].includes(x.status));
     if (S.autoDownload && list[0]?.status === "done") { S.autoDownload = false; triggerDownload(list[0].url); }
     if (S.autoDownload && list[0]?.status === "failed") { S.autoDownload = false; toast(list[0].error || "导出失败", "err"); }
-    if (list.length) clear(box, h("div.mini-label", "最近的关键帧导出"), list.slice(0, 5).map((x) => h("div.list-line",
-      h("span.grow", `${fmtName[x.options.format] || ""} · ${x.options.frames?.length || 0} 个关键帧 · ${fmtTime(x.created)}`),
+    const label = (x) => [fmtName[x.options.format] || "", x.kind === "full" ? "完整动画" : `${x.options.frames?.length || 0} 个关键帧`,
+      x.options.fps ? `${x.options.fps} 帧/秒` : null, fmtTime(x.created)].filter(Boolean).join(" · ");
+    if (list.length) clear(box, h("div.mini-label", "最近的导出"), list.slice(0, 5).map((x) => h("div.list-line",
+      h("span.grow", label(x)),
       x.status === "done" ? h("a.btn.sm", { href: x.url }, "下载") : x.status === "failed" ? h("span.badge.bad", "失败") : h("span.badge.run", "导出中…"))));
     if (running) schedulePoll(2500);
   }
@@ -516,7 +558,7 @@ export function openBench(container, { characterId, workId, config }) {
     else if (S.tab === "keys" && !document.activeElement?.closest?.(".kf-detail")) drawKeysPanel();
     else if (S.tab === "export" && S.work?.status === "ready") {
       const box = rightBody.lastElementChild;
-      if (S.exportRange === "keys" && box) loadExports(box);
+      if (box) loadExports(box);
     }
     const busy = S.works.some((w) => ACTIVE.includes(w.status)) || ["waiting", "running"].includes(S.work?.kf_status);
     if (busy) schedulePoll(3000);

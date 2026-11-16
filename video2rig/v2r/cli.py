@@ -5,6 +5,7 @@
   python -m v2r.cli train    <project> [--epochs 40]
   python -m v2r.cli exam     <project> [--frames 150] [--seed 7]
   python -m v2r.cli animate  <project> <video.mp4> [--name clip] [--split auto|half] [--swap]
+  python -m v2r.cli retime   <project> <result> [--fps 30] [--keys detect|artist|auto|none] [--lock 11,35]
 """
 import os
 import sys
@@ -144,6 +145,14 @@ def cmd_contact(a):
                    fade_seconds=a.fade, reference_seconds=a.reference)
 
 
+def cmd_retime(a):
+    from v2r.retime import retime
+    extra = [int(x) for x in a.lock.split(",") if x.strip()] if a.lock else []
+    skip = [x.strip() for x in a.unlock.split(",") if x.strip()] if a.unlock else []
+    retime(a.project, a.source, name=a.name, target_fps=a.fps, keys=a.keys, extra_anchors=extra,
+           export=not a.no_export, render=a.render, skip_ids=skip, keys_from=a.keys_from)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser("v2r")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -246,6 +255,22 @@ def main(argv=None):
     s.add_argument("--name", default=None, help="new output name; source is never overwritten")
     s.add_argument("--cutoff", type=float, default=1.5, help="half-amplitude cutoff in Hz; lower = smoother")
     s.set_defaults(fn=cmd_stabilize)
+    s = sub.add_parser("retime", help="convert a result to another frame rate (e.g. 24 -> 30 for 3ds Max); "
+                                      "keyframes keep their exact poses on the nearest target frame")
+    s.add_argument("project")
+    s.add_argument("source", help="existing animation result name (run stabilize / contact first)")
+    s.add_argument("--name", default=None, help="new output name (default <source>_<fps>fps); source is never overwritten")
+    s.add_argument("--fps", type=float, default=30.0, help="target frame rate")
+    s.add_argument("--keys", default="detect", choices=["detect", "artist", "auto", "none"],
+                   help="locked frames: keyframes_artist.json (detect: artist, else auto, else clip ends only)")
+    s.add_argument("--lock", default=None, help="extra source frames to lock, comma separated, e.g. 11,35,52")
+    s.add_argument("--unlock", default=None, help="keyframe ids NOT to lock, comma separated, e.g. k027,k029")
+    s.add_argument("--keys-from", default=None,
+                   help="take the keyframe files from this result (same frames/fps); default: the source, "
+                        "else the result it was stabilized / contact-refined from")
+    s.add_argument("--no-export", action="store_true", help="only write motion.npz / retime.json (no Blender)")
+    s.add_argument("--render", action="store_true", help="also render the preview frames")
+    s.set_defaults(fn=cmd_retime)
     s = sub.add_parser("animate")
     s.add_argument("project")
     s.add_argument("video")

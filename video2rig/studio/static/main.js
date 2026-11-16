@@ -1,6 +1,6 @@
-import { api, upload, h, clear, toast, errorText, modal, confirmBox, statusBadge, fmtTime, fmtSize, dropZone, lightbox, ICON } from "./util.js?v=9";
-import { createViewer } from "./viewer-safe.js?v=9";
-import { openBench } from "./bench.js?v=9";
+import { api, upload, h, clear, toast, errorText, modal, confirmBox, statusBadge, fmtTime, fmtSize, dropZone, lightbox, ICON } from "./util.js?v=10";
+import { createViewer } from "./viewer-safe.js?v=10";
+import { openBench } from "./bench.js?v=10";
 
 const app = document.getElementById("app");
 const S = { user: null, config: null, cleanup: null };

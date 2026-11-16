@@ -14,9 +14,9 @@ import stat
 import threading
 import time
 
-COMMANDS = frozenset(("prepare", "gen", "train", "exam", "animate", "stabilize"))
+COMMANDS = frozenset(("prepare", "gen", "train", "exam", "animate", "stabilize", "retime"))
 LABELS = {"prepare": "准备骨架", "gen": "生成训练数据", "train": "训练识别器",
-          "exam": "考核识别器", "animate": "生成动画", "stabilize": "稳定化",
+          "exam": "考核识别器", "animate": "生成动画", "stabilize": "稳定化", "retime": "换算帧率",
           "pipeline": "完整流程", "unknown": "等待阶段依据", "exam_render": "渲染考核片段",
           "exam_grade": "考核评分", "read": "读取关键点", "check": "检查双视角一致性",
           "solve": "求解动作", "export": "导出动画", "preview": "生成预览", "review": "需要人工检查",
@@ -98,12 +98,13 @@ def _option(argv, name):
 # without accidentally treating --geometry-from or --name as the project.
 _FLAGS = frozenset(("--procedural-material", "--generic-limits", "--fist-points", "--offaxis-points",
                     "--drop-props", "--no-drop-props", "--fresh", "--contact-poses", "--hidden-empty",
-                    "--reuse", "--clean", "--regrade", "--swap", "--force"))
+                    "--reuse", "--clean", "--regrade", "--swap", "--force", "--no-export", "--render"))
 _VALUES = frozenset(("--facing", "--up", "--visual-profile", "--geometry-from", "--limits", "--fill",
                      "--min-seg", "--keep-bones", "--panel-w", "--panel-h", "--n", "--offset", "--workers",
                      "--seed", "--fast-frac", "--samples", "--visibility", "--epochs", "--batch", "--lr",
                      "--img", "--backbone", "--steps", "--smear", "--dense", "--frames", "--style", "--name",
-                     "--cutoff", "--split", "--fps", "--max-frames", "--solver", "--calib", "--tta"))
+                     "--cutoff", "--split", "--fps", "--max-frames", "--solver", "--calib", "--tta",
+                     "--keys", "--lock", "--unlock", "--keys-from"))
 
 
 def _positionals(argv):
@@ -145,7 +146,7 @@ def classify_argv(argv, cwd, project_root, code_roots):
             return None
         pos = _positionals(rest)
         project_index = 1 if cmd == "prepare" else 0
-        minimum = 2 if cmd in ("prepare", "animate", "stabilize") else 1
+        minimum = 2 if cmd in ("prepare", "animate", "stabilize", "retime") else 1
         if len(pos) != minimum:
             return None
         path = _absolute(pos[project_index], cwd)
@@ -178,7 +179,7 @@ def classify_argv(argv, cwd, project_root, code_roots):
         args["model"] = pos[0]
     if cmd == "animate":
         args["video"] = pos[1]
-    if cmd == "stabilize":
+    if cmd in ("stabilize", "retime"):
         args["source"] = pos[1]
     return {"project": os.path.basename(path), "cmd": cmd, "args": args, "argv": list(argv)}
 
@@ -277,6 +278,8 @@ def parse_progress(lines, command, args=None):
             key = "read"
         elif "stabilized " in line:
             key = "stabilize"
+        elif "retime done" in line:
+            key = "retime"
         elif "done in" in line:
             evidence = line
             if command == "keyframes" and "keyframes done" in line:
@@ -284,6 +287,7 @@ def parse_progress(lines, command, args=None):
                 continue
         allowed = ({"prepare"} if command == "prepare" else {"gen"} if command == "gen" else
                    {"train"} if command == "train" else {"stabilize", "export", "preview", "review"} if command == "stabilize" else
+                   {"retime", "export", "preview"} if command == "retime" else
                    {"exam_render", "exam_grade", "read", "check", "solve", "export", "preview", "review"} if command == "exam" else
                    {"read", "check", "solve", "export", "preview", "review"} if command == "animate" else None)
         if key is not None and (allowed is None or key in allowed):

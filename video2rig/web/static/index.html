@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>video2rig · 角色动画工作台</title>
-<link rel="stylesheet" href="/static/app.css?v=workspace-v1">
+<link rel="stylesheet" href="/static/app.css?v=workspace-v3">
 <script type="importmap">
 { "imports": { "three": "/static/vendor/three.module.js", "three/addons/": "/static/vendor/addons/" } }
 </script>
@@ -56,6 +56,6 @@
 <dialog id="createDialog" class="create-dialog" aria-labelledby="createHeading"><div id="createContent"></div></dialog>
 <dialog id="tasksDialog" class="tasks-dialog" aria-labelledby="tasksTitle"><div class="dialog-header"><div><div class="eyebrow">持续执行，无需停留此页</div><h2 id="tasksTitle">任务中心</h2></div><button id="closeTasks" aria-label="关闭任务中心">✕</button></div><div class="toolbar"><label for="jobScope">任务范围</label><select id="jobScope"><option value="current">当前项目</option><option value="all">全部项目</option></select><button id="refreshJobs">刷新</button></div><p class="hint">Web 任务可管理；命令行任务仅观测。进程消失不代表执行成功。</p><div id="taskMonitorWarning" class="run-notice warning" role="status" hidden></div><div id="jobError" class="run-notice error" role="alert" hidden></div><div class="tasks-layout"><div id="jobList" class="list"></div><div id="jobDetail" class="job-detail"></div></div></dialog>
 <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmTitle"><form method="dialog"><h2 id="confirmTitle">确认操作</h2><p id="confirmText"></p><div class="toolbar"><button value="cancel">取消</button><button id="confirmAction" class="primary" value="ok">确认执行</button></div></form></dialog>
-<script type="module" src="/static/app.js?v=workspace-v1"></script>
+<script type="module" src="/static/app.js?v=workspace-v3"></script>
 </body>
 </html>

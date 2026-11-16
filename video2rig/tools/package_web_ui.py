@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 
 repo = Path(__file__).resolve().parents[2]
 source = repo / 'video2rig' / 'web' / 'static'
-names = ['index.html', 'app.css', 'app.js', 'run-page.js', 'results.js', 'task-ui.js', 'keyframes.js', 'keyframes-core.js']
+names = ['index.html', 'app.css', 'app.js', 'run-page.js', 'results.js', 'task-ui.js', 'keyframes.js', 'keyframes-core.js', 'retime-panel.js']
 contents = {n: (source / n).read_bytes() for n in names}
 digest = hashlib.sha256(b''.join(contents[n] for n in names)).hexdigest()[:12]
 release = f'ui-v1-{digest}'
 out = repo / 'work' / 'web-ui-v1' / release
 out.mkdir(parents=True, exist_ok=True)
 # Root and preview entry both load only this release's own assets.
-entry = contents['index.html'].decode('utf-8').replace('/static/app.css?v=workspace-v1', f'/static/releases/{release}/app.css').replace('/static/app.js?v=workspace-v1', f'/static/releases/{release}/app.js')
+entry = contents['index.html'].decode('utf-8').replace('/static/app.css?v=workspace-v3', f'/static/releases/{release}/app.css').replace('/static/app.js?v=workspace-v3', f'/static/releases/{release}/app.js')
 contents['index.html'] = entry.encode('utf-8')
 for name, data in contents.items():
     (out / name).write_bytes(data)

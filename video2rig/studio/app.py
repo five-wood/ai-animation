@@ -960,10 +960,68 @@ def auto_keyframes(wid: int, u=Depends(current_user)):
 
 
 # ---------------------------------------------------------------------------- exports
+# Target frame rates offered for export (3ds Max default 30, PAL 25, film 24, high-rate 48/50/60).
+EXPORT_FPS = (24, 25, 30, 48, 50, 60)
+
+
 def export_view(e):
     return {'id': e['id'], 'kind': e['kind'], 'options': jparse(e['options'], {}), 'status': e['status'],
             'error': e['error'], 'created': e['created'],
             'url': f'/api/exports/{e["id"]}/download' if e['status'] == 'done' else None}
+
+
+def saved_keyframes(o):
+    """[(frame, type)] of the saved artist keyframes, else the auto candidates."""
+    artist = jload(os.path.join(o, keyframes_store.ARTIST_FILE)) or {}
+    auto = jload(os.path.join(o, keyframes_store.AUTO_FILE)) or {}
+    rows = artist.get('keyframes') or auto.get('keyframes') or []
+    out = {}
+    for k in rows:
+        if isinstance(k, dict) and isinstance(k.get('frame'), int) and not isinstance(k.get('frame'), bool):
+            out.setdefault(k['frame'], k.get('type') or 'custom')
+    return sorted(out.items()), artist.get('revision', 0)
+
+
+def target_fps(body, source_fps):
+    """None = keep the video frame rate; else one of EXPORT_FPS that differs from it."""
+    v = body.get('fps')
+    if v in (None, '', 'source'):
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, '帧率无效')
+    if v not in EXPORT_FPS:
+        raise HTTPException(400, f'帧率只能选 {"、".join(str(x) for x in EXPORT_FPS)}')
+    return None if source_fps and abs(v - float(source_fps)) < 1e-6 else v
+
+
+@app.get('/api/works/{wid}/retime')
+def retime_preview(wid: int, fps: float = 30, u=Depends(current_user)):
+    """What changes when exporting at another frame rate (timing only; nothing is written)."""
+    from v2r import retime as rt
+    w = get_work(wid, u)
+    if w['status'] != 'ready':
+        raise HTTPException(400, '动画生成完成后才能导出')
+    o = work_dir(w)
+    summary = jload(os.path.join(o, 'summary.json'), {}) or {}
+    sfps, T = summary.get('fps'), summary.get('frames')
+    if not (isinstance(sfps, (int, float)) and sfps > 0 and isinstance(T, int) and T >= 2):
+        raise HTTPException(400, '这个作品缺少帧率信息，不能换算帧率')
+    tfps = target_fps({'fps': fps}, sfps)
+    if tfps is None:
+        return {'same': True, 'source_fps': sfps, 'frames': T}
+    keys, _ = saved_keyframes(o)
+    rows = [{'id': str(f), 'frame': f, 'type': t} for f, t in keys if 0 <= f < T]
+    skip, dropped = rt.resolve_collisions(rows, T, sfps, tfps)
+    plan, _ = rt.plan(T, sfps, tfps, rt.choose_anchors(rows, skip))
+    worst = max((abs(s['playback_speed'] - 1) for s in plan['segments']), default=0.0)
+    return {'same': False, 'source_fps': sfps, 'target_fps': tfps, 'frames': T, 'target_frames': plan['target_frames'],
+            'seconds': plan['source_duration_seconds'], 'keys': len(rows), 'kept': len(rows) - len(dropped),
+            'merged': [{'frame': d['frame'], 'with_frame': d['with_frame']} for d in dropped],
+            'key_frames': [{'frame': f, 'target': rt.to_target(f, sfps, tfps)} for f, _ in keys
+                           if 0 <= f < T and str(f) not in skip][:500],
+            'max_speed_change': worst, 'max_shift_ms': plan['locked_shift_ms_max']}
 
 
 @app.get('/api/works/{wid}/exports')
@@ -980,23 +1038,28 @@ def create_export(wid: int, body: dict, u=Depends(current_user)):
     fmt = body.get('format')
     if fmt not in EXPORT_FORMATS:
         raise HTTPException(400, '请选择导出格式')
-    if fmt == 'bvh':
+    kind = 'full' if body.get('range') == 'full' else 'keys'
+    if fmt == 'bvh' and kind == 'keys':
         raise HTTPException(400, 'BVH 格式每一帧都要写完整姿势，不能只保留关键帧。请选 FBX 或 GLB。')
     interp = 'LINEAR' if body.get('interp') == 'linear' else 'BEZIER'
     o = work_dir(w)
-    artist = jload(os.path.join(o, keyframes_store.ARTIST_FILE)) or {}
-    auto = jload(os.path.join(o, keyframes_store.AUTO_FILE)) or {}
-    frames = [k['frame'] for k in (artist.get('keyframes') or auto.get('keyframes') or [])
-              if isinstance(k, dict) and isinstance(k.get('frame'), int)]
-    if len(frames) < 2:
+    summary = jload(os.path.join(o, 'summary.json'), {}) or {}
+    fps = target_fps(body, summary.get('fps'))
+    if kind == 'full' and fps is None:
+        raise HTTPException(400, '和视频相同帧率的完整动画可以直接下载，不需要导出')
+    if fps is not None and not (isinstance(summary.get('fps'), (int, float)) and isinstance(summary.get('frames'), int)):
+        raise HTTPException(400, '这个作品缺少帧率信息，不能换算帧率')
+    keys, revision = saved_keyframes(o)
+    if kind == 'keys' and len(keys) < 2:
         raise HTTPException(400, '至少需要 2 个关键帧。请先自动标记或手动添加关键帧并保存。')
     pending = db.one("SELECT id FROM exports WHERE work_id = ? AND status IN ('waiting', 'running')", wid)
     if pending:
         raise HTTPException(400, '上一个导出还在进行中，请稍等')
     t = now()
-    eid = db.run("INSERT INTO exports (work_id, user_id, kind, options, status, created, updated) VALUES (?, ?, 'keys', ?, 'waiting', ?, ?)",
-                 wid, u['id'], jdump({'format': fmt, 'interp': interp, 'frames': sorted(set(frames)),
-                                      'revision': artist.get('revision', 0)}), t, t)
+    opts = {'format': fmt, 'interp': interp, 'frames': [f for f, _ in keys], 'types': [ty for _, ty in keys],
+            'revision': revision, 'fps': fps, 'source_fps': summary.get('fps')}
+    eid = db.run("INSERT INTO exports (work_id, user_id, kind, options, status, created, updated) VALUES (?, ?, ?, ?, 'waiting', ?, ?)",
+                 wid, u['id'], kind, jdump(opts), t, t)
     return export_view(db.one('SELECT * FROM exports WHERE id = ?', eid))
 
 
@@ -1009,8 +1072,10 @@ def export_download(eid: int, u=Depends(current_user)):
     f = inside(config.EXPORTS, e['file'])
     if not os.path.isfile(f):
         raise HTTPException(404, '导出文件已过期，请重新导出')
-    fmt = jparse(e['options'], {}).get('format', 'fbx')
-    return FileResponse(f, filename=download_name((w or {}).get('title', 'animation') + '_关键帧', fmt))
+    opt = jparse(e['options'], {})
+    fmt = opt.get('format', 'fbx')
+    suffix = ('_关键帧' if e['kind'] == 'keys' else '') + (f'_{opt["fps"]:g}fps' if opt.get('fps') else '')
+    return FileResponse(f, filename=download_name((w or {}).get('title', 'animation') + suffix, fmt))
 
 
 # ============================================================================ admin
@@ -1306,29 +1371,74 @@ def tick_keyframes():
                              args=(w['id'], o, os.path.join(project_dir(w['project']), 'rig.json'))).start()
 
 
+def retime_motion(rig_path, motion_path, out_path, frames, types, tfps):
+    """Resample a solved motion to tfps (v2r/retime.py): every keyframe keeps its exact pose on the
+    nearest target frame; keys that would share a target frame keep the more important one.
+    Returns (target frame of every kept key, report)."""
+    import numpy as np
+    from v2r import retime as rt
+    rig = jload(rig_path)
+    with np.load(motion_path) as z:
+        motion = {k: z[k].copy() for k in z.files}
+    T, sfps = len(motion['G']), float(motion['fps'])
+    rows = [{'id': str(f), 'frame': int(f), 'type': ty} for f, ty in zip(frames, types or ['custom'] * len(frames)) if 0 <= f < T]
+    skip, dropped = rt.resolve_collisions(rows, T, sfps, tfps)
+    anchors = rt.choose_anchors(rows, skip)
+    out, report = rt.retime_arrays(rig, motion, tfps, anchors)
+    np.savez(out_path, **out)
+    report['merged_keys'] = dropped
+    return sorted({rt.to_target(a, sfps, tfps) for a in anchors}), report
+
+
 def run_export(e):
     opt = jparse(e['options'], {})
     w = db.one('SELECT * FROM works WHERE id = ?', e['work_id'])
     o = work_dir(w)
     folder = os.path.join(config.EXPORTS, f'e{e["id"]}')
     os.makedirs(folder, exist_ok=True)
-    out = os.path.join(folder, f'{w["result_name"]}_keys.{opt["format"]}')
+    tfps = opt.get('fps')
+    tag = ('_keys' if e['kind'] == 'keys' else '') + (f'_{tfps:g}fps' if tfps else '')
+    out = os.path.join(folder, f'{w["result_name"]}{tag}.{opt["format"]}')
     motion = next((os.path.join(o, f) for f in ('motion_temporal.npz', 'motion.npz') if os.path.isfile(os.path.join(o, f))), None)
     summary = jload(os.path.join(o, 'summary.json'), {}) or {}
+    rig_path = os.path.join(project_dir(w['project']), 'rig.json')
+    frames, fps = opt.get('frames') or [], summary.get('fps') or 24
+    if tfps:
+        if not motion:
+            raise RuntimeError('motion.npz missing')
+        # Retime first (numpy only, also in the fake engine so the math is exercised locally).
+        retimed = os.path.join(folder, 'motion_retimed.npz')
+        frames, report = retime_motion(rig_path, motion, retimed, frames, opt.get('types'), float(tfps))
+        report.pop('source_time_of_target_frame', None)
+        with open(os.path.join(folder, 'retime.json'), 'w', encoding='utf-8') as f:
+            json.dump(report, f, ensure_ascii=False, indent=1)
+        motion, fps = retimed, float(tfps)
     if config.ENGINE == 'fake':
         time.sleep(2 / config.FAKE_SPEED)
         shutil.copy2(os.path.join(o, f'{w["result_name"]}.{opt["format"]}'), out)
         return out
     if not motion:
         raise RuntimeError('motion.npz missing')
-    cmd = [config.BLENDER, '-b', '--factory-startup', '--python', os.path.join(HERE, 'blender_export_keys.py'), '--',
-           project_dir(w['project']), motion, out,
-           json.dumps({'frames': opt['frames'], 'fps': summary.get('fps') or 24, 'format': opt['format'],
-                       'interp': opt.get('interp', 'BEZIER'), 'name': w['result_name']})]
+    if e['kind'] == 'full':
+        # Same exporter as the generation itself, into a scratch dir; keep only the requested format.
+        scratch = os.path.join(folder, 'full')
+        name = os.path.splitext(os.path.basename(out))[0]
+        cmd = [config.BLENDER, '-b', '--factory-startup', '--python', os.path.join(config.CODE, 'v2r', 'blender', 'export_anim.py'),
+               '--', project_dir(w['project']), motion, scratch, json.dumps({'name': name, 'fps': fps, 'render': False})]
+        produced = os.path.join(scratch, f'{name}.{opt["format"]}')
+    else:
+        cmd = [config.BLENDER, '-b', '--factory-startup', '--python', os.path.join(HERE, 'blender_export_keys.py'), '--',
+               project_dir(w['project']), motion, out,
+               json.dumps({'frames': frames, 'fps': fps, 'format': opt['format'],
+                           'interp': opt.get('interp', 'BEZIER'), 'name': w['result_name']})]
+        produced = out
     with open(os.path.join(folder, 'export.log'), 'w') as log:
         r = subprocess.run(cmd, cwd=config.CODE, stdout=log, stderr=subprocess.STDOUT, timeout=1800)
-    if r.returncode != 0 or not os.path.isfile(out):
+    if r.returncode != 0 or not os.path.isfile(produced):
         raise RuntimeError(f'blender rc={r.returncode}')
+    if produced != out:
+        os.replace(produced, out)
+        shutil.rmtree(os.path.join(folder, 'full'), ignore_errors=True)
     return out
 
 
