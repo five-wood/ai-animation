@@ -103,6 +103,33 @@ There is no login and it is LAN-only. Do not expose it to the internet.
 * Blender: `/opt/unimate/blender-4.0.2-linux-x64/blender`. Override it with `V2R_BLENDER`.
 * Projects: `/data/video2rig/projects/<name>/`.
 
+## GPU memory guard and gradient spike guard
+
+The training server's RTX 4090 has a region of faulty VRAM (stuck bits, about 64 MiB at ~7 GiB into free memory;
+GeForce cards have no ECC, the driver reports nothing). Tensors placed there are silently corrupted: training
+gradients become garbage (readers trained with ~18 GiB peak memory were measurably worse; `--grad-ckpt` runs used
+~7 GiB and mostly missed it), and reads/solves can be wrong. Analysis: `work/dinov3/重训变好原因分析_20261114.md`.
+
+* **Memory guard** (`v2r/gpuguard.py`): `train`, `exam`, `animate`, `gen`, `prepare` first test all free GPU
+  memory with bit patterns (about 2 s) and keep the failing 64 MiB pieces allocated for the whole job, so neither
+  this process nor the Blender processes it starts can be given them. Each run appends a line to
+  `/data/video2rig/gpu_health.jsonl`. If more than `V2R_GPU_MAX_BAD_MB` (default 1024) fails, the job refuses to
+  start (`GPU MEMORY FAULT`) instead of producing quietly wrong results. `V2R_GPU_GUARD=0` disables it.
+  Stand-alone check: `$PY -m v2r.gpuguard` (exit 1 when bad memory is found). Other GPU users on the machine
+  (ComfyUI etc.) are not protected.
+* **Spike guard** (`train.SpikeGuard`): an optimiser step whose gradient norm is above `--spike-factor` (default
+  20) times the median of the recent steps, or not finite, is skipped (clipping would still apply a wrong
+  direction). `train_log.jsonl` records per epoch `grad_norm_median/p99/max`, `skipped_steps`; more than 1% skipped
+  in an epoch prints a warning. `--spike-factor 0` only skips non-finite gradients.
+* **Gradient checkpointing is ON by default** for `train` (since 2026-11-14): peak GPU memory at batch 32 is
+  about 6.9 GiB instead of 18.3 GiB (backbone activations 1.6 instead of 13 GiB), same results, about 10-20%
+  slower. `--no-grad-ckpt` restores the old behaviour. Checkpoints record `grad_ckpt`.
+* Tests: `python video2rig/tools/test_gpu_guard.py` (GPU parts skipped without a GPU;
+  `V2R_GPU_GUARD_EXPECT_BAD=1` asserts the known bad region is found).
+
+The faulty card should still be repaired or replaced; readers trained before the guard (all production readers up
+to 2026-11-13) were affected.
+
 ## Soft-clean lighting profile (independent new-material workflow)
 
 New Web projects can select **柔光无地面投影**. CLI remains backward-compatible (`legacy`

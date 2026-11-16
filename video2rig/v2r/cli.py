@@ -116,7 +116,7 @@ def cmd_train(a):
     from v2r.train import train
     train(a.project, epochs=a.epochs, batch=a.batch, lr=a.lr, backbone=a.backbone, img=a.img,
           workers=a.workers, steps=a.steps, hidden_empty=a.hidden_empty, smear_frac=a.smear, dense=a.dense,
-          dense_from=a.dense_from, grad_ckpt=a.grad_ckpt)
+          dense_from=a.dense_from, grad_ckpt=a.grad_ckpt, spike_factor=a.spike_factor)
 
 
 def cmd_exam(a):
@@ -224,9 +224,12 @@ def main(argv=None):
     s.add_argument("--dense-from", default=None,
                    help="two-step: start from this trained keypoint reader (best.pt), freeze it and train only the "
                         "dense head, so the keypoints read exactly as before")
-    s.add_argument("--grad-ckpt", action="store_true",
-                   help="gradient checkpointing of the backbone: same results, peak GPU memory at batch 32 about "
-                        "18 -> 7 GiB, about 20%% slower")
+    s.add_argument("--grad-ckpt", action=argparse.BooleanOptionalAction, default=True,
+                   help="gradient checkpointing of the backbone (default ON): same results, peak GPU memory at "
+                        "batch 32 about 7 GiB instead of 18, about 10-20%% slower.  --no-grad-ckpt turns it off")
+    s.add_argument("--spike-factor", type=float, default=20.0,
+                   help="skip optimiser steps whose gradient norm is above this many times the recent median "
+                        "(corrupted GPU memory, broken batch); 0 = only skip non-finite gradients")
     s.set_defaults(fn=cmd_train)
     s = sub.add_parser("exam")
     s.add_argument("project")
@@ -289,7 +292,17 @@ def main(argv=None):
                         "about N times slower to read, small gain with the current reader (see work/analyze/research)")
     s.set_defaults(fn=cmd_animate)
     a = p.parse_args(argv)
+    if a.cmd in GPU_COMMANDS:
+        # before anything else touches the GPU: test the free memory, keep bad regions out of use for this job,
+        # refuse to run on a card whose bad memory has grown (see v2r/gpuguard.py)
+        from v2r.gpuguard import reserve_bad_memory
+        reserve_bad_memory()
     a.fn(a)
+
+
+# commands that use the GPU, here or in the Blender processes they start (the bad regions stay reserved by this
+# process while its children run, so Blender cannot be given them either); the guard is skipped for the others
+GPU_COMMANDS = {"train", "exam", "animate", "gen", "prepare"}
 
 
 if __name__ == "__main__":
