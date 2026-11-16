@@ -1,10 +1,18 @@
-"""DINOv2 joint reader: heatmap per joint + relative depth per joint + view embedding."""
+"""DINOv2 joint reader: heatmap per joint + relative depth per joint + view embedding.
+Any timm ViT with a patch embedding works as the backbone (DINOv2 patch 14, DINOv3 patch 16 with RoPE)."""
 import math
+import re
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 import timm
+
+
+def backbone_patch(name):
+    """Patch size of a timm ViT backbone from its name ("vit_base_patch16_dinov3..." -> 16); 14 if unnamed."""
+    m = re.search(r"patch(\d+)", name)
+    return int(m.group(1)) if m else 14
 
 
 class Up(nn.Module):
@@ -47,7 +55,7 @@ class JointReader(nn.Module):
             self.dup1 = Up(256, 192)
             self.dup2 = Up(192, 128)
         self.n_kp = n_kp
-        self.patch = 14
+        self.patch = int(self.backbone.patch_embed.patch_size[0])  # 14 for DINOv2, 16 for DINOv3
         # gradient checkpointing of the backbone blocks: activations are recomputed in the backward pass
         # instead of kept (same results, ~1/3 of the memory, ~20% slower).  Training only; off by default.
         self.grad_ckpt = False
@@ -57,6 +65,10 @@ class JointReader(nn.Module):
         bb = self.backbone
         t = bb.patch_embed(x)
         t = bb._pos_embed(t)
+        # DINOv3 (timm Eva) returns the rotary position embedding next to the tokens; it goes into every block
+        t, kw = (t[0], {"rope": t[1]}) if isinstance(t, tuple) else (t, {})
+        if getattr(bb, "rope_mixed", False):
+            raise ValueError("depth-dependent (mixed) rotary embeddings are not supported")
         t = t + self.view_emb(view)[:, None, :]
         t = bb.norm_pre(t)
         n_blocks = len(bb.blocks)
@@ -64,7 +76,7 @@ class JointReader(nn.Module):
         outs = []
         ckpt = self.grad_ckpt and self.training and torch.is_grad_enabled()
         for i, blk in enumerate(bb.blocks):
-            t = checkpoint(blk, t, use_reentrant=False) if ckpt else blk(t)
+            t = checkpoint(blk, t, use_reentrant=False, **kw) if ckpt else blk(t, **kw)
             if i in want:
                 outs.append(bb.norm(t) if i == n_blocks - 1 else t)
         npt = bb.num_prefix_tokens

@@ -255,9 +255,12 @@ def load_meta(gen_dir):
 class PoseViews(Dataset):
     """One item = one camera view of one random pose."""
 
-    def __init__(self, project, split="train", val_frac=0.05, target_w=448, hm_stride=3.5, seed=0,
-                 smear_frac=0.0, dense=False):
-        """dense: also return the dense correspondence labels (v2r.dense_labels) on the heatmap grid."""
+    def __init__(self, project, split="train", val_frac=0.05, target_w=448, hm_stride=None, seed=0,
+                 smear_frac=0.0, dense=False, patch=14):
+        """dense: also return the dense correspondence labels (v2r.dense_labels) on the heatmap grid.
+        patch: the backbone's patch size; the net input is a multiple of it and the heatmap (two 2x upsamplings
+        of the patch grid) has stride patch / 4 unless hm_stride is given (3.5 for DINOv2, 4 for DINOv3)."""
+        hm_stride = patch / 4 if hm_stride is None else hm_stride
         self.dir = os.path.join(project, "train_data")
         self.dense = bool(dense)
         if self.dense:
@@ -282,7 +285,7 @@ class PoseViews(Dataset):
         self.items = [(r, v) for r in meta for v in range(len(self.views))]
         self.train = split == "train"
         self.pw, self.ph = self.studio["panel_w"], self.studio["panel_h"]
-        self.W, self.H = net_input_size(self.pw, self.ph, target_w)
+        self.W, self.H = net_input_size(self.pw, self.ph, target_w, patch)
         self.hw, self.hh = int(round(self.W / hm_stride)), int(round(self.H / hm_stride))
         self.K = len(self.rig["keypoints"])
         self.size = self.rig["size"]
