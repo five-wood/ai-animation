@@ -1030,6 +1030,21 @@ def list_exports(wid: int, u=Depends(current_user)):
     return [export_view(e) for e in db.all('SELECT * FROM exports WHERE work_id = ? ORDER BY created DESC LIMIT 20', wid)]
 
 
+def validate_export_target(target, fmt, w):
+    """Unity exports must use this work's original FBX, not a character's newer project."""
+    if target not in ('studio', 'unity'):
+        raise HTTPException(400, '请选择制作坐标或 Unity 原角色导出目标')
+    if target == 'unity':
+        if fmt != 'fbx':
+            raise HTTPException(400, 'Unity 原角色导出仅支持 FBX')
+        if config.ENGINE == 'fake':
+            raise HTTPException(400, '假引擎不支持 Unity 原角色导出，请使用真实 Blender 导出')
+        rig = jload(os.path.join(project_dir(w['project']), 'rig.json'), {}) or {}
+        model = rig.get('model')
+        if not isinstance(model, str) or not model.lower().endswith('.fbx') or not os.path.isfile(model):
+            raise HTTPException(400, 'Unity 原角色导出需要项目的原始 FBX 模型文件，当前源模型不可用或不是 FBX')
+
+
 @app.post('/api/works/{wid}/exports')
 def create_export(wid: int, body: dict, u=Depends(current_user)):
     w = get_work(wid, u)
@@ -1038,6 +1053,8 @@ def create_export(wid: int, body: dict, u=Depends(current_user)):
     fmt = body.get('format')
     if fmt not in EXPORT_FORMATS:
         raise HTTPException(400, '请选择导出格式')
+    target = body.get('target', 'studio')
+    validate_export_target(target, fmt, w)
     kind = 'full' if body.get('range') == 'full' else 'keys'
     if fmt == 'bvh' and kind == 'keys':
         raise HTTPException(400, 'BVH 格式每一帧都要写完整姿势，不能只保留关键帧。请选 FBX 或 GLB。')
@@ -1045,7 +1062,7 @@ def create_export(wid: int, body: dict, u=Depends(current_user)):
     o = work_dir(w)
     summary = jload(os.path.join(o, 'summary.json'), {}) or {}
     fps = target_fps(body, summary.get('fps'))
-    if kind == 'full' and fps is None:
+    if target == 'studio' and kind == 'full' and fps is None:
         raise HTTPException(400, '和视频相同帧率的完整动画可以直接下载，不需要导出')
     if fps is not None and not (isinstance(summary.get('fps'), (int, float)) and isinstance(summary.get('frames'), int)):
         raise HTTPException(400, '这个作品缺少帧率信息，不能换算帧率')
@@ -1056,7 +1073,7 @@ def create_export(wid: int, body: dict, u=Depends(current_user)):
     if pending:
         raise HTTPException(400, '上一个导出还在进行中，请稍等')
     t = now()
-    opts = {'format': fmt, 'interp': interp, 'frames': [f for f, _ in keys], 'types': [ty for _, ty in keys],
+    opts = {'format': fmt, 'target': target, 'interp': interp, 'frames': [f for f, _ in keys], 'types': [ty for _, ty in keys],
             'revision': revision, 'fps': fps, 'source_fps': summary.get('fps')}
     eid = db.run("INSERT INTO exports (work_id, user_id, kind, options, status, created, updated) VALUES (?, ?, ?, ?, 'waiting', ?, ?)",
                  wid, u['id'], kind, jdump(opts), t, t)
@@ -1074,7 +1091,7 @@ def export_download(eid: int, u=Depends(current_user)):
         raise HTTPException(404, '导出文件已过期，请重新导出')
     opt = jparse(e['options'], {})
     fmt = opt.get('format', 'fbx')
-    suffix = ('_关键帧' if e['kind'] == 'keys' else '') + (f'_{opt["fps"]:g}fps' if opt.get('fps') else '')
+    suffix = ('_unity' if opt.get('target') == 'unity' else '') + ('_关键帧' if e['kind'] == 'keys' else '') + (f'_{opt["fps"]:g}fps' if opt.get('fps') else '')
     return FileResponse(f, filename=download_name((w or {}).get('title', 'animation') + suffix, fmt))
 
 
@@ -1393,11 +1410,14 @@ def retime_motion(rig_path, motion_path, out_path, frames, types, tfps):
 def run_export(e):
     opt = jparse(e['options'], {})
     w = db.one('SELECT * FROM works WHERE id = ?', e['work_id'])
+    target = opt.get('target', 'studio')
+    # Recheck at execution time too (queued jobs or their source assets can outlive a request).
+    validate_export_target(target, opt['format'], w)
     o = work_dir(w)
     folder = os.path.join(config.EXPORTS, f'e{e["id"]}')
     os.makedirs(folder, exist_ok=True)
     tfps = opt.get('fps')
-    tag = ('_keys' if e['kind'] == 'keys' else '') + (f'_{tfps:g}fps' if tfps else '')
+    tag = ('_unity' if target == 'unity' else '') + ('_keys' if e['kind'] == 'keys' else '') + (f'_{tfps:g}fps' if tfps else '')
     out = os.path.join(folder, f'{w["result_name"]}{tag}.{opt["format"]}')
     motion = next((os.path.join(o, f) for f in ('motion_temporal.npz', 'motion.npz') if os.path.isfile(os.path.join(o, f))), None)
     summary = jload(os.path.join(o, 'summary.json'), {}) or {}
@@ -1419,7 +1439,16 @@ def run_export(e):
         return out
     if not motion:
         raise RuntimeError('motion.npz missing')
-    if e['kind'] == 'full':
+    if target == 'unity':
+        unity_options = {'fps': fps, 'range': e['kind'], 'interp': opt.get('interp', 'BEZIER'),
+                         'name': os.path.splitext(os.path.basename(out))[0]}
+        if e['kind'] == 'keys':
+            unity_options['frames'] = frames  # zero-based, already mapped if retimed
+        cmd = [config.BLENDER, '-b', '--factory-startup', '--python-exit-code', '1', '--python',
+               os.path.join(config.CODE, 'v2r', 'blender', 'export_unity.py'), '--',
+               project_dir(w['project']), motion, out, json.dumps(unity_options)]
+        produced = out
+    elif e['kind'] == 'full':
         # Same exporter as the generation itself, into a scratch dir; keep only the requested format.
         scratch = os.path.join(folder, 'full')
         name = os.path.splitext(os.path.basename(out))[0]

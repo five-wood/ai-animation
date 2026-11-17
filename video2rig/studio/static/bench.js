@@ -37,7 +37,7 @@ export function openBench(container, { characterId, workId, config }) {
     char: null, works: [], work: null, video: null, tab: "works", mode: "compare",
     view: null, st: null, rev: 0, saved: null, sel: null, saveTimer: 0, saving: false,
     viewer: null, idleViewer: null, rendered: "", alive: true, poll: 0, exportFmt: "fbx", exportRange: "full", interp: "smooth",
-    exportFps: "source", retimeInfo: null, retimeKey: "",
+    exportFps: "source", exportTarget: "studio", retimeInfo: null, retimeKey: "",
     undo: [], redo: [],
   };
   const P = { t: 0, playing: false, fps: 24, frames: 0, raf: 0, last: 0, clipStart: 0, modelDur: 0 };
@@ -424,8 +424,9 @@ export function openBench(container, { characterId, workId, config }) {
     const vfps = Math.round((w.fps || P.fps || 24) * 1000) / 1000;
     if (S.exportFps !== "source" && Number(S.exportFps) === vfps) S.exportFps = "source";
     const retimed = S.exportFps !== "source";
+    const unity = S.exportFmt === "fbx" && S.exportTarget === "unity";
     const radio = (name, value, cur, title, sub, on) => h("label.radio-line", h("input", { type: "radio", name, value, checked: value === cur, onchange: on }), h("span", h("b", title), h("small", sub)));
-    const doBtn = h("button.btn.primary.lg.block", { onclick: doExport }, h("span", { html: ICON.download }), retimed ? `换算成 ${S.exportFps} 帧/秒并导出` : "导出并下载");
+    const doBtn = h("button.btn.primary.lg.block", { onclick: doExport }, h("span", { html: ICON.download }), retimed ? `换算成 ${S.exportFps} 帧/秒并导出` : unity ? "排队导出 Unity FBX" : "导出并下载");
     const recent = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
     const fpsChoices = [["source", `和视频一样（${vfps}）`], ...[30, 25, 24, 60, 50, 48].filter((f) => f !== vfps).map((f) => [String(f), f === 30 ? "30（3ds Max 默认）" : String(f)])];
     const fpsSelect = h("select.fps-select", { "aria-label": "导出帧率", onchange: (ev) => { S.exportFps = ev.target.value; drawExport(); } },
@@ -435,6 +436,11 @@ export function openBench(container, { characterId, workId, config }) {
       h("div.mini-label", "文件格式"),
       fmts.map(([k, t, s]) => h(`button.export-opt${S.exportFmt === k ? ".on" : ""}`, { disabled: !w.files?.[k], onclick: () => { S.exportFmt = k; drawExport(); } },
         h("span.fmt", t), h("span", h("b", t + (w.files?.[k] ? "" : "（暂无）")), h("small", s)))),
+      S.exportFmt === "fbx" && h("div",
+        h("div.mini-label", "导出目标"),
+        radio("target", "studio", S.exportTarget, "制作坐标", "保持现有导出行为，使用制作时的坐标和骨架", () => { S.exportTarget = "studio"; drawExport(); }),
+        radio("target", "unity", S.exportTarget, "Unity 原角色（实验）", "从项目原始 FBX 导出同骨架动画（需要原始 FBX 文件）", () => { S.exportTarget = "unity"; drawExport(); })),
+      unity && h("div.note.warn", "用于 Unity Generic 同骨架工作流；需在 Unity 中验证骨架、朝向、比例和动画。不保证适配任意模型，尚未进行 Unity 实测。完整动画也需要排队重新导出。"),
       h("div.mini-label", "动画内容"),
       radio("range", "full", S.exportRange, "完整动画", "每一帧都有动作，最贴近原视频，可直接使用", () => { S.exportRange = "full"; drawExport(); }),
       S.exportFmt !== "bvh"
@@ -481,7 +487,8 @@ export function openBench(container, { characterId, workId, config }) {
   async function doExport(e) {
     const w = S.work;
     const retimed = S.exportFps !== "source";
-    if (S.exportRange === "full" && !retimed) {
+    const target = S.exportFmt === "fbx" ? S.exportTarget : "studio";
+    if (S.exportRange === "full" && !retimed && target === "studio") {
       triggerDownload(`/api/works/${w.id}/download/${S.exportFmt}`);
       toast("开始下载", "ok");
       return;
@@ -490,7 +497,7 @@ export function openBench(container, { characterId, workId, config }) {
     try {
       clearTimeout(S.saveTimer);
       if (S.st) await saveKeys();
-      await api(`/api/works/${w.id}/exports`, { method: "POST", body: { format: S.exportFmt, interp: S.interp, range: S.exportRange, fps: retimed ? Number(S.exportFps) : null } });
+      await api(`/api/works/${w.id}/exports`, { method: "POST", body: { format: S.exportFmt, target, interp: S.interp, range: S.exportRange, fps: retimed ? Number(S.exportFps) : null } });
       toast(retimed ? `正在换算成 ${S.exportFps} 帧/秒，完成后会自动下载` : "正在导出，完成后会自动下载", "ok");
       S.autoDownload = true;
       drawExport();
@@ -504,7 +511,7 @@ export function openBench(container, { characterId, workId, config }) {
     const running = list.some((x) => ["waiting", "running"].includes(x.status));
     if (S.autoDownload && list[0]?.status === "done") { S.autoDownload = false; triggerDownload(list[0].url); }
     if (S.autoDownload && list[0]?.status === "failed") { S.autoDownload = false; toast(list[0].error || "导出失败", "err"); }
-    const label = (x) => [fmtName[x.options.format] || "", x.kind === "full" ? "完整动画" : `${x.options.frames?.length || 0} 个关键帧`,
+    const label = (x) => [fmtName[x.options.format] || "", x.options.target === "unity" ? "Unity 原角色" : "制作坐标", x.kind === "full" ? "完整动画" : `${x.options.frames?.length || 0} 个关键帧`,
       x.options.fps ? `${x.options.fps} 帧/秒` : null, fmtTime(x.created)].filter(Boolean).join(" · ");
     if (list.length) clear(box, h("div.mini-label", "最近的导出"), list.slice(0, 5).map((x) => h("div.list-line",
       h("span.grow", label(x)),

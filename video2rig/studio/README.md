@@ -17,6 +17,7 @@
 | 关键帧快捷键：K/Enter 添加、双击时间轴添加、Delete/右键删除、`,` `.` 微移、1–6 改类型、Ctrl+Z/Ctrl+Shift+Z 撤销重做、Ctrl+←→ 跳 10 帧、Home/End、`?` 快捷键表 | 时间轴 + 右栏“关键帧” |
 | 导出关键帧列表（CSV / JSON：帧号、时间、类型、备注） | 右栏“关键帧”底部 |
 | 导出 FBX / GLB / BVH：完整动画，或只保留关键帧（FBX/GLB，平滑 / 直线过渡）。BVH 格式每帧都是完整姿势，没有“只保留关键帧” | 右栏“导出” |
+| FBX 导出目标：制作坐标（默认）或 Unity 原角色；Unity 总是排队重新导出，历史中标识目标 | 右栏“导出” → 导出目标 |
 | 导出帧率：和视频一样，或换算成 30（3ds Max 默认）/ 25 / 24 / 60 / 50 / 48 帧/秒。时长不变，关键帧保留原姿势并落在整数帧上；导出前显示帧数变化、保留的关键帧和节奏变化 | 右栏“导出” → 帧率 |
 | 我的作品列表 | 顶栏“我的作品” |
 | 管理：角色审核/公开/改名、用户停用/重置密码/设管理员、任务日志 | 顶栏“管理”（仅管理员） |
@@ -90,6 +91,8 @@ journalctl -u video2rig-studio -f
 ```powershell
 .\work\studio-dev\run_local.ps1                         # 假引擎 + 夹具数据，http://127.0.0.1:8711 （admin/admin123）
 python video2rig\tools\test_studio.py http://127.0.0.1:8711 ladingwu.mp4   # 41 项接口检查
+# 在 video2rig/ 目录运行；临时数据库、mock Blender，不验证 Unity 导入
+python -m unittest discover -s tools -p test_studio_unity_api.py -v
 node work\studio-dev\browser_check.cjs                  # 无头 Chrome 走完整流程并截图到 work/studio-dev/shots/
 ```
 
@@ -138,6 +141,19 @@ three.js 由 `static/viewer-safe.js` 按需动态加载（`viewer.js` 才引用 
 | 页面主脚本 12 秒内没有启动 | 显示“页面没有正常加载”+ 刷新按钮（不会白屏） |
 
 回归：`node work/studio-dev/no3d_probe.cjs`（本地假引擎，覆盖前四种情况）。
+
+## Unity 原角色 FBX 导出
+
+- 在右栏选择 FBX → “Unity 原角色”，用于 **Unity Generic、与源角色同骨架** 的动画工作流；默认“制作坐标”仍保持原有行为。
+- 当前专用导出器限定使用已验证的 **Blender 4.0.2**，其他版本或内部接口不匹配时明确拒绝，不能直接升级 Blender 后沿用此路径。它显式写入无网格骨架的 bind pose，并对接近万向锁时的 Euler 转换做矩阵重建检查；相关补丁只在单次 Unity 导出范围内生效。
+- 只支持 FBX 输出，且作品所属项目的 `rig.json` 必须指向仍可读取的原始 FBX（GLB / blend 源模型不支持）。旧作品使用自身项目，不跟随角色重新制作后的新版本。
+- 完整动画、只保留关键帧以及帧率换算均可使用；即便完整动画与视频帧率相同，也会排队调用专用 `v2r/blender/export_unity.py`，不会直接下载制作坐标文件。导出文件名带 `_unity`，历史显示“Unity 原角色”。
+- API：`POST /api/works/{id}/exports` 新增 `target: "studio" | "unity"`；省略即 `studio`，旧客户端行为不变。其余 `format`、`range`、`fps`、`interp` 参数沿用原约定。先进行现有 retime 换算，再交给 Unity 专用脚本；`frames` 仅关键帧模式传入，使用从 0 开始的帧号。
+- 导出为仅骨架/动画的 FBX，不替换 Unity 原模型的材质、网格或 Prefab。保留原 FBX 导入后的骨骼静止矩阵与祖先 Empty，撤去制作的 up 对象旋转；facing 只用于相机，不在出口重复转向。根运动仍烘到原有根骨（多根骨架各根同步），不新增根节点。
+- 源骨名、层级、静止矩阵或对象变换与制作记录不符时拒绝导出；不静默处理约束/驱动器、非标准骨骼继承或无法精确表示的根缩放/剪切。Blender 导入再导出不等于逐项保留原 FBX 的 pre/post rotation 表达，必须验证 Unity 原角色的实际绑定。
+- 假引擎明确拒绝 Unity 导出，不会把普通导出复制后伪装为 Unity 成功结果。需要真实 Blender 环境及原始资源。
+- 导入步骤与验收清单见 [Unity 原角色动画导入与验收](../docs/Unity原角色动画导入与验收.md)。数学回归：`python -m unittest discover -s tools -p test_unity_export.py -v`；Blender 隔离集成测试：`blender -b --factory-startup --python-exit-code 1 --python tools/test_unity_blender.py -- <scratch>`（只使用自建夹具）。
+- **尚未进行 Unity 编辑器实测**。导出后需在 Unity 中验证 Generic 骨架/Avatar 对应、朝向、比例、根运动及蒙皮变形；不保证任意模型可用，也不承诺 Humanoid 重定向或跨骨架兼容。制作台预览仍是制作坐标结果，不是 Unity 导出预览。
 
 ## 已知限制
 
