@@ -1,0 +1,539 @@
+{
+  "schema": "v2r.benchmark.adaptive-clip/1",
+  "source": "ladingwu.mp4 (0-based presentation frames)",
+  "cache": "work/maxkeys/m11101_tex_ladingwu",
+  "inputs_sha256": {
+    "rig": "5afa3b494e3e5887bea3343eee97abf68deb8b9fccc4638287aa903ae73de684",
+    "studio": "5aee7a751d25aac7714c80dfd4b1e9c3c073858bd588d3b99138ccc22963879c",
+    "observations": "bae379fa23744c2d44b8e951c01da1ba631b589c4914b91c7ea95f55aca9fcf8",
+    "initial": "34a57197122026ab76fd5f90a37426c1af6f6c53b510ce5d63492bd40f89118c"
+  },
+  "frames": [
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163
+  ],
+  "fps": 24.0,
+  "method": {
+    "device": "cpu",
+    "iters": 240,
+    "matrix_trust": true,
+    "robust_pos": 0.003,
+    "robust_rot": 0.02,
+    "soft_limits": null,
+    "depth_mode": "numeric",
+    "verbose": false,
+    "warm": "same cached G/eul; no warm solve",
+    "lbfgs_max_iters": 70,
+    "seed_each_call": 0,
+    "torch_threads": 1,
+    "joint_domain": "original hard Euler",
+    "only_changed_arg": "adaptive_evidence"
+  },
+  "software": {
+    "torch": "2.7.1+cpu",
+    "numpy": "2.5.4"
+  },
+  "residuals": "unweighted L2 in studio panel pixels vs post-swap cached reader; both views pooled",
+  "peak_metric": "world wrist Z minus ipsilateral shoulder Z, percent rig size; max in the local window",
+  "selection": "same pre-solve frame mask: right E/W in BOTH views conf_fit >= 0.5 and 0 <= res <= 5 px",
+  "reliable_frames": [
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    156
+  ],
+  "observations": {
+    "143": {
+      "front": {
+        "shoulder": {
+          "conf_fit": 0.611737296808944,
+          "ray_residual_px": 0.5545676064920598
+        },
+        "elbow": {
+          "conf_fit": 0.6645290243414615,
+          "ray_residual_px": 0.45225625872143715
+        },
+        "wrist": {
+          "conf_fit": 0.6545338140831928,
+          "ray_residual_px": 1.8226531336156742
+        }
+      },
+      "side": {
+        "shoulder": {
+          "conf_fit": 0.6798870105455153,
+          "ray_residual_px": 0.5214024998770216
+        },
+        "elbow": {
+          "conf_fit": 0.6671084127080519,
+          "ray_residual_px": 0.4825504995456429
+        },
+        "wrist": {
+          "conf_fit": 0.6735781308844575,
+          "ray_residual_px": 1.8176969474269864
+        }
+      }
+    },
+    "155": {
+      "front": {
+        "shoulder": {
+          "conf_fit": 0.6533130342960622,
+          "ray_residual_px": 9.462742908924737e-06
+        },
+        "elbow": {
+          "conf_fit": 0.5415020530505847,
+          "ray_residual_px": 0.031245415461584308
+        },
+        "wrist": {
+          "conf_fit": 0.522158297238013,
+          "ray_residual_px": 0.00026262764190470596
+        }
+      },
+      "side": {
+        "shoulder": {
+          "conf_fit": 0.03635485192595478,
+          "ray_residual_px": 2.3075736356726324
+        },
+        "elbow": {
+          "conf_fit": 0.05022988538805531,
+          "ray_residual_px": 24.571468704678978
+        },
+        "wrist": {
+          "conf_fit": 0.022534851438901746,
+          "ray_residual_px": 22.305186997031743
+        }
+      }
+    }
+  },
+  "cases": {
+    "off": {
+      "aggregates": {
+        "all": {
+          "n": 2064,
+          "median_px": 8.629387855529785,
+          "p90_px": 78.8521957397461
+        },
+        "elbow_wrist": {
+          "n": 96,
+          "median_px": 12.900533676147461,
+          "p90_px": 90.77236938476562
+        },
+        "reliable_elbow_wrist": {
+          "n": 36,
+          "median_px": 3.5933165550231934,
+          "p90_px": 11.230831146240234
+        },
+        "other_elbow_wrist": {
+          "n": 60,
+          "median_px": 43.070858001708984,
+          "p90_px": 121.95086669921875
+        }
+      },
+      "per_view": {
+        "front": {
+          "shoulder": {
+            "all": {
+              "n": 24,
+              "median_px": 20.13654327392578,
+              "p90_px": 89.41629791259766
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.1151509284973145,
+              "p90_px": 6.105642795562744
+            },
+            "review_px": {
+              "143": 1.7630817890167236,
+              "155": 29.29706382751465
+            }
+          },
+          "elbow": {
+            "all": {
+              "n": 24,
+              "median_px": 43.070858001708984,
+              "p90_px": 117.36465454101562
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.016123056411743,
+              "p90_px": 5.435486316680908
+            },
+            "review_px": {
+              "143": 1.092042326927185,
+              "155": 59.94816589355469
+            }
+          },
+          "wrist": {
+            "all": {
+              "n": 24,
+              "median_px": 26.92146110534668,
+              "p90_px": 86.22715759277344
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 9.048739433288574,
+              "p90_px": 12.752033233642578
+            },
+            "review_px": {
+              "143": 9.048739433288574,
+              "155": 58.02446746826172
+            }
+          }
+        },
+        "side": {
+          "shoulder": {
+            "all": {
+              "n": 24,
+              "median_px": 3.9085516929626465,
+              "p90_px": 38.2426872253418
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 1.1682758331298828,
+              "p90_px": 3.342539072036743
+            },
+            "review_px": {
+              "143": 0.9432838559150696,
+              "155": 5.701510906219482
+            }
+          },
+          "elbow": {
+            "all": {
+              "n": 24,
+              "median_px": 6.324923038482666,
+              "p90_px": 47.50721740722656
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.4458789825439453,
+              "p90_px": 9.583744049072266
+            },
+            "review_px": {
+              "143": 2.854398727416992,
+              "155": 22.698627471923828
+            }
+          },
+          "wrist": {
+            "all": {
+              "n": 24,
+              "median_px": 5.42174768447876,
+              "p90_px": 74.54502868652344
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 3.601454019546509,
+              "p90_px": 5.541851997375488
+            },
+            "review_px": {
+              "143": 0.8590801954269409,
+              "155": 51.95504379272461
+            }
+          }
+        }
+      },
+      "peak_relative_wrist_z_pct_size": -4.1239542961120605,
+      "peak_frame": 159,
+      "adaptive_evidence": {
+        "enabled": false
+      },
+      "final_objective_terms": {
+        "image": 0.30404558777809143,
+        "tri3d": 0.0024473757948726416,
+        "world_acc": 0.06364179402589798,
+        "local_acc": 0.01835542544722557,
+        "root_acc": 0.02498478628695011,
+        "centre_acc": 0.0007062664371915162,
+        "depth": 0.00018850188644137233
+      }
+    },
+    "on": {
+      "aggregates": {
+        "all": {
+          "n": 2064,
+          "median_px": 8.636322975158691,
+          "p90_px": 78.71686553955078
+        },
+        "elbow_wrist": {
+          "n": 96,
+          "median_px": 12.886911392211914,
+          "p90_px": 91.35408020019531
+        },
+        "reliable_elbow_wrist": {
+          "n": 36,
+          "median_px": 3.580410957336426,
+          "p90_px": 10.271106719970703
+        },
+        "other_elbow_wrist": {
+          "n": 60,
+          "median_px": 42.111907958984375,
+          "p90_px": 120.36035919189453
+        }
+      },
+      "per_view": {
+        "front": {
+          "shoulder": {
+            "all": {
+              "n": 24,
+              "median_px": 20.171142578125,
+              "p90_px": 89.11210632324219
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.089547872543335,
+              "p90_px": 5.756628513336182
+            },
+            "review_px": {
+              "143": 1.7672863006591797,
+              "155": 29.897056579589844
+            }
+          },
+          "elbow": {
+            "all": {
+              "n": 24,
+              "median_px": 42.111907958984375,
+              "p90_px": 116.5020751953125
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.035111665725708,
+              "p90_px": 4.95420503616333
+            },
+            "review_px": {
+              "143": 1.0842344760894775,
+              "155": 59.73353576660156
+            }
+          },
+          "wrist": {
+            "all": {
+              "n": 24,
+              "median_px": 26.865957260131836,
+              "p90_px": 87.49440002441406
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 9.078797340393066,
+              "p90_px": 12.797179222106934
+            },
+            "review_px": {
+              "143": 9.078797340393066,
+              "155": 58.12509536743164
+            }
+          }
+        },
+        "side": {
+          "shoulder": {
+            "all": {
+              "n": 24,
+              "median_px": 3.4807310104370117,
+              "p90_px": 38.39382553100586
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 1.150285243988037,
+              "p90_px": 3.242979049682617
+            },
+            "review_px": {
+              "143": 0.9283983707427979,
+              "155": 6.697137832641602
+            }
+          },
+          "elbow": {
+            "all": {
+              "n": 24,
+              "median_px": 6.314342975616455,
+              "p90_px": 47.04275894165039
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 2.3337483406066895,
+              "p90_px": 9.510953903198242
+            },
+            "review_px": {
+              "143": 2.8067591190338135,
+              "155": 20.105449676513672
+            }
+          },
+          "wrist": {
+            "all": {
+              "n": 24,
+              "median_px": 5.333652019500732,
+              "p90_px": 75.50228881835938
+            },
+            "reliable": {
+              "n": 9,
+              "median_px": 3.6440486907958984,
+              "p90_px": 5.528552532196045
+            },
+            "review_px": {
+              "143": 0.8742596507072449,
+              "155": 52.008209228515625
+            }
+          }
+        }
+      },
+      "peak_relative_wrist_z_pct_size": -4.041660785675049,
+      "peak_frame": 159,
+      "adaptive_evidence": {
+        "enabled": true,
+        "version": 1,
+        "rigid_segments": 23,
+        "direction_segment_frames": 17,
+        "single_view_segment_frames": 133,
+        "short_depth_bridges": 11,
+        "short_direction_bridges": 0,
+        "ambiguous_stereo_depth": 22,
+        "unbridged_low_support": 63,
+        "active": true
+      },
+      "final_objective_terms": {
+        "image": 0.2962305247783661,
+        "tri3d": 0.002082118997350335,
+        "segment_direction": 0.004357246682047844,
+        "short_direction_prior": 5.146186595084146e-05,
+        "world_acc": 0.06362384557723999,
+        "local_acc": 0.01860049180686474,
+        "root_acc": 0.024797311052680016,
+        "centre_acc": 0.00070155382854864,
+        "depth": 0.00018325893324799836
+      }
+    }
+  },
+  "caveat": "No 3D ground truth. Reader fit, apex and local changes are diagnostic, not anatomical accuracy.",
+  "on_arm_gates": {
+    "shoulder_to_elbow": {
+      "single_view_frames": [
+        154,
+        155,
+        163
+      ],
+      "direction_substitution_frames": [
+        153,
+        156,
+        162
+      ],
+      "short_depth_bridge_frames": [],
+      "short_direction_bridge_frames": [],
+      "review": {
+        "143": {
+          "single_view": false,
+          "bridge_weight": 0.0,
+          "tri_weight_multiplier": 1.0,
+          "numeric_depth_weight_multiplier": 1.0,
+          "view_pos_multipliers": [
+            1.0,
+            1.0
+          ],
+          "view_dir_weights": [
+            0.0,
+            0.0
+          ]
+        },
+        "155": {
+          "single_view": true,
+          "bridge_weight": 0.0,
+          "tri_weight_multiplier": 0.10000000149011612,
+          "numeric_depth_weight_multiplier": 1.0,
+          "view_pos_multipliers": [
+            1.0,
+            1.0
+          ],
+          "view_dir_weights": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "elbow_to_wrist": {
+      "single_view_frames": [
+        155
+      ],
+      "direction_substitution_frames": [
+        156
+      ],
+      "short_depth_bridge_frames": [],
+      "short_direction_bridge_frames": [],
+      "review": {
+        "143": {
+          "single_view": false,
+          "bridge_weight": 0.0,
+          "tri_weight_multiplier": 1.0,
+          "numeric_depth_weight_multiplier": 1.0,
+          "view_pos_multipliers": [
+            1.0,
+            1.0
+          ],
+          "view_dir_weights": [
+            0.0,
+            0.0
+          ]
+        },
+        "155": {
+          "single_view": true,
+          "bridge_weight": 0.0,
+          "tri_weight_multiplier": 0.10000000149011612,
+          "numeric_depth_weight_multiplier": 1.0,
+          "view_pos_multipliers": [
+            1.0,
+            1.0
+          ],
+          "view_dir_weights": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "implementation_sha256": {
+    "adaptive_evidence.py": "0c67613ead087d769df6021742fbd2e1d3fce3e20d57e338b7700b2571e0d1a0",
+    "solve_temporal.py": "2bb0d2d5cfc5ad58e9dedf2016bab277d3c98a364e11a9c6ab919b5701109d5f"
+  },
+  "local_rot_diff_on_vs_off_deg": {
+    "Bip001 R Clavicle": {
+      "median": 0.09926924084735657,
+      "max": 0.8612986259514906,
+      "max_frame": 157,
+      "review": {
+        "143": 0.03007520861046929,
+        "155": 0.43843140443271694
+      }
+    },
+    "Bip001 R Forearm": {
+      "median": 0.9248845154055436,
+      "max": 3.5866197092149967,
+      "max_frame": 156,
+      "review": {
+        "143": 0.030349955778947776,
+        "155": 3.218678273385089
+      }
+    }
+  },
+  "off_vs_archived_euler_max_proj_distance_px": 0.0
+}

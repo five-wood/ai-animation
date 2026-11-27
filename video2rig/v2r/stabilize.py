@@ -62,6 +62,8 @@ def continuous_quats(q):
 
 
 def stabilize_arrays(rig, motion, cutoff_hz=2.0):
+    from v2r.pose_limits import require_euler_motion
+    require_euler_motion(motion, "stabilize")
     sk = Skeleton(rig)
     fps = float(motion["fps"])
     G = np.asarray(motion["G"], dtype=np.float64)

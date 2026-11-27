@@ -21,6 +21,8 @@ from v2r.stabilize import continuous_quats, temporal_metrics
 
 def contact_refine(rig, motion, foot="ankle.L", start_seconds=3.0, fade_seconds=.5,
                    reference_seconds=4.0, iters=1600, device="cpu"):
+    from v2r.pose_limits import require_euler_motion
+    require_euler_motion(motion, "contact")
     fps = float(motion["fps"])
     E0 = np.asarray(motion["eul"], dtype=float)
     G = np.asarray(motion["G"], dtype=float)

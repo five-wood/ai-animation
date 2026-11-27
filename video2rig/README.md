@@ -238,7 +238,94 @@ $PY -m v2r.cli animate ../projects/m11101 /path/seedance_clip.mp4 --name roar
 * Output in `projects/<m>/out/<name>/`:
   - `<name>.fbx`, `.glb`, `.bvh`, `.blend`: the animated model, ready for Blender/Unity.
   - `lab.mp4`: the video with the joints read (top) and our model with the solved motion (bottom).
-  - `motion.npz`, `reading.npz`, `check.json`, `summary.json`.
+  - `motion.npz`, `reading.npz`, `check.json`, `summary.json`, `limits.json`.
+
+## Experimental soft joint limits (CLI)
+
+Run a paired test on the same project and video, with separate output names:
+
+```bash
+$PY -m v2r.cli animate ../projects/m11101 /path/seedance_clip.mp4 --name roar_hard --solver temporal
+$PY -m v2r.cli animate ../projects/m11101 /path/seedance_clip.mp4 --name roar_soft --solver temporal --soft-limits 0.03
+```
+
+Hard limits are the default. With `--soft-limits WEIGHT`, the original local XYZ range has zero
+**limit penalty** inside; outside it, the penalty grows as `WEIGHT * (excess_deg / 10)^2` per
+channel, summed then averaged over frames. This applies to both solvers, including the temporal
+warm start and both `--layered` stages. The solver can explore up to 20° (`--limit-margin`)
+plus 25% of the original span on either side; expansion stops at ±180° and never shrinks the
+original range. Locked channels and spans narrower than 5° (e.g. Biped hinge axes) stay hard.
+`--soft-limits 0` enables the wider box without an outside penalty, for ablations only.
+No project limits or training data are modified. Post-processing such as `stabilize` can enforce
+hard limits again; inspect the original soft solve when diagnosing a clip.
+
+Each solved run writes `limits.json`: violations above the 0.5° reporting tolerance are ranked
+by peak excess and listed by bone, axis, direction, consecutive frame ranges and time. Frame
+indices are zero-based and inclusive; the end time is exclusive. Edge occupancy is reported
+separately, so lingering at the limit is not counted as an exceedance. `diagnostics.json` and
+`summary.json` include the counts and a reference to the report. An exceedance is a review signal,
+not proof of reader error: the original range can also be too tight. Lower image residual alone
+is not evidence that the animation is closer to ground truth.
+
+CPU regression: `python tools/test_soft_limits.py` (run from `video2rig/`).
+
+## Automatic fallback for uncertain observations (experimental)
+
+Select **实验：自动补足不可靠观测（AI 视频）** in the dashboard's advanced solver selector, or run:
+
+```bash
+$PY -m v2r.cli animate PROJECT CLIP --solver adaptive --name clip_adaptive
+```
+
+This is a joint temporal refinement, not a new reader or a manual annotation workflow. The original
+`legacy` and `temporal` modes, the clip consistency check, the safety envelope and export are unchanged.
+In adaptive mode the solver makes conservative decisions per **frame, view and rigid segment**,
+without asking the artist to mark uncertain bones or alter lengths:
+
+- If two well-conditioned views agree on an endpoint pair but its inferred 3D distance is incompatible
+  with a known rigid bone segment, keep the projected **direction**, reduce the pressure to match the
+  apparent **length**, and weaken the recycled triangulated point and numeric depth guidance. Only
+  direct head-to-child-head and own-head-to-tail segments qualify; do not assume all drawing edges
+  are rigid. A foreshortened segment with too few pixels cannot supply a useful screen direction.
+- When one view is weak, keep the good 2D observation; reduce the weight of its unreliable triangulated
+  endpoint. A short gap bracketed by two reliable and compatible stereo segment directions can supply
+  a weak prior only along the good camera ray. When both views are weak, or the stereo depth is strongly
+  contradicted, two good bracketing directions can guide the segment in 3D. Only gaps with anchor-to-anchor
+  separation ≤0.22 s qualify. Do not extrapolate across long gaps, clip boundaries or opposing directions.
+- Otherwise rely on the existing FK, joint constraints and temporal terms. Never stretch the exported
+  skeleton, force a held pose, claim a visibility/identity label, or promote a weak hypothesis to a
+  measured key. There is **no** claim of restoring a unique motion where the source does not show it.
+
+The heuristic gates are fixed before refinement, not chosen from the current fit's residual; the legacy
+warm initialization is unchanged. The technical summary is in `solver.json` (in each stage for layered
+solves); these are segment-frame counts, not instructions for the animator. Standard generation remains
+the default. `python tools/test_adaptive_evidence.py` exercises the gates on CPU. For evidence and
+limitations, including two missed evaluation targets, see the [validation notes](docs/adaptive-evidence.md).
+
+## Swing/twist cones from the prepared rig (CLI)
+
+This option uses only the existing joint ranges and the rest geometry of the prepared rig. To set
+artist-authored ranges explicitly, use `prepare --limits` (degrees); explicit overrides stay Euler.
+
+```bash
+$PY -m v2r.cli animate PROJECT CLIP --name clip_cone --solver temporal --limit-model cone
+# Optional: allow soft departures from those same ranges.
+$PY -m v2r.cli animate PROJECT CLIP --name clip_cone_soft --solver temporal --limit-model cone --soft-limits 0.03
+```
+
+The cone represents the swing of the anatomical rest-local axis as a two-dimensional **ellipse**
+(with an offset and orientation if needed) and the twist around that axis as a separate, periodic
+interval. This prevents the rectangular corner where two swings can simultaneously hit their individual
+Euler limits. It does not constrain twist as a function of swing. The optimizer uses rotation matrices
+and exports quaternions directly; XYZ Euler is only a compatibility view of those joints. The original
+Euler limits remain the default, and annotated hinge axes and explicit Euler overrides remain unchanged
+in the estimated cone mode. `--soft-limits` adds a quadratic outside-only loss; its swing excess is the
+radial difference to the ellipse in the swing chart, not a geodesic distance. `limits.json` distinguishes
+`swing`/`twist` departures and identifies which bones use estimated cones or retain Euler limits. `stabilize`, `retime`,
+`contact` and `visual_refine` currently reject cone results rather than silently applying the old Euler
+boxes. The original solved FBX/GLB/BVH export is still available.
+
+CPU regression: `python tools/test_joint_cones.py` and `python tools/test_pose_limits.py` (run from `video2rig/`).
 
 ## Remove temporal jitter from an existing animation
 

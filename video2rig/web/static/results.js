@@ -613,7 +613,7 @@ export function initResults({ api, submit, current, notify, chart, openKeyframes
       ["近 / 远标签修正", `${c.label_swaps_fixed ?? "–"} 次`],
       ["重投影误差", `中位数 ${fmt(s.reproj_px_median)} px · p90 ${fmt(s.reproj_px_p90)} px`],
       ["处理耗时", `${fmt(s.seconds, 0)} s`],
-      ["求解模式", s.solver === "temporal" ? "实验：可信度融合 + 联合时序；无自动接触" : s.solver === "legacy" ? "旧版" : "未提供"],
+      ["求解模式", s.solver === "adaptive" ? "实验：自动补足不可靠观测 + 联合时序" : s.solver === "temporal" ? "实验：可信度融合 + 联合时序；无自动接触" : s.solver === "legacy" ? "旧版" : "未提供"],
     ];
     if (st) {
       const before = positive(st.before?.local_euler_accel_rms_deg_per_frame2);

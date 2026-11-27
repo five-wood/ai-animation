@@ -39,7 +39,7 @@ export function initRunPage(options) {
       <div id="pairWarning" class="run-notice" role="status" hidden></div>
       <label id="unboundWrap" class="check-row" hidden><input id="aniUnbound" type="checkbox"> 我已核对参考图和视频，确认视频使用当前项目的角色（不保存服务器关联）</label>
       <div class="form-grid"><div class="field"><label for="aniName">结果名称 <span class="hint">可选</span></label><input id="aniName" autocomplete="off" placeholder="留空使用视频文件名" aria-describedby="runNameHelp"><p id="runNameHelp" class="hint">字母、数字、下划线、短横线或点；不能以点开头。</p></div><div class="field"><label for="aniViewOrder">视频画面顺序</label><select id="aniViewOrder"><option value="front-side">左：正面 · 右：侧面</option><option value="side-front">左：侧面 · 右：正面</option></select><p class="hint">按视频实际左右画面选择，不会自动识别顺序。</p></div></div>
-      <details id="runAdvanced" class="advanced"><summary>高级选项</summary><div class="form"><div class="field"><label for="aniSolver">动作求解器</label><select id="aniSolver"><option value="legacy">标准求解（默认）</option><option value="temporal">实验：可信度融合与时序求解</option></select><p class="hint">实验模式不提供自动锁脚；同名实验结果已存在时，服务器会拒绝覆盖。</p></div><label class="check-row"><input id="aniForce" type="checkbox"> 诊断：两画面不一致仍尝试继续</label><p class="hint">可能生成不可信动作；本次选择不记忆，不绕过项目匹配检查。</p><div id="mismatchWrap" hidden><label class="check-row"><input id="aniMismatch" type="checkbox"> 我确认有意进行跨项目诊断，接受模型不匹配的风险</label><p id="mismatchHelp" class="hint"></p></div></div></details>
+      <details id="runAdvanced" class="advanced"><summary>高级选项</summary><div class="form"><div class="field"><label for="aniSolver">动作求解器</label><select id="aniSolver"><option value="legacy">标准求解（默认）</option><option value="temporal">实验：可信度融合与时序求解</option><option value="adaptive">实验：自动补足不可靠观测（AI 视频）</option></select><p class="hint">实验模式不提供自动锁脚；同名实验结果已存在时，服务器会拒绝覆盖。</p></div><label class="check-row"><input id="aniForce" type="checkbox"> 诊断：两画面不一致仍尝试继续</label><p class="hint">可能生成不可信动作；本次选择不记忆，不绕过项目匹配检查。</p><div id="mismatchWrap" hidden><label class="check-row"><input id="aniMismatch" type="checkbox"> 我确认有意进行跨项目诊断，接受模型不匹配的风险</label><p id="mismatchHelp" class="hint"></p></div></div></details>
       <p id="pairSummary" class="hint"></p>
       <div class="action-bar"><div><strong id="runActionTitle">生成动画</strong><p id="runDisabledReason" class="hint" aria-live="polite"></p></div><button id="aniRun" class="primary" type="submit" aria-describedby="runDisabledReason" disabled>生成动画</button><button id="runViewTasks" class="secondary" type="button" hidden>查看任务</button></div>
     </form>`;
@@ -98,6 +98,8 @@ export function initRunPage(options) {
   const completedTask = task => ['done','completed'].includes(task?.status) && !task?._missing;
   const taskFailed = task => ['failed','cancelled','canceled','interrupted'].includes(task?.status) && !task?._missing;
   const taskKey = task => `${task?.source || 'web'}:${task?.id || [task?.project,taskCommand(task),task?.created,task?.args?.name,task?.args?.video,task?.args?.source].join('|')}`;
+  function solverMode(value) { return ['temporal','adaptive'].includes(value) ? value : 'legacy'; }
+  function solverSuffix(value) { const mode = solverMode(value); return mode === 'legacy' ? '' : `_${mode}`; }
   function taskOutput(task) {
     const explicit = task?.result_name || task?.output_name || task?.args?.name;
     if (explicit) return String(explicit);
@@ -105,7 +107,7 @@ export function initRunPage(options) {
       const name = basename(task?.args?.video).replace(/\.[^.]+$/, '');
       // Web temporal POSTs gain this suffix in new_job; external CLI calls
       // keep their observed explicit name (or the CLI's video basename).
-      return name ? name + (!readOnlyTask(task) && task?.args?.solver === 'temporal' ? '_temporal' : '') : '';
+      return name ? name + (readOnlyTask(task) ? '' : solverSuffix(task?.args?.solver)) : '';
     }
     return '';
   }
@@ -114,7 +116,7 @@ export function initRunPage(options) {
   function projectMutationTask() { return currentTaskRows().find(taskActive); }
 
   function cleanDraft(value = {}) {
-    return {video:typeof value.video === 'string' ? value.video : '', name:typeof value.name === 'string' ? value.name : '', viewOrder:value.viewOrder === 'side-front' ? 'side-front' : 'front-side', solver:value.solver === 'temporal' ? 'temporal' : 'legacy'};
+    return {video:typeof value.video === 'string' ? value.video : '', name:typeof value.name === 'string' ? value.name : '', viewOrder:value.viewOrder === 'side-front' ? 'side-front' : 'front-side', solver:solverMode(value.solver)};
   }
   function cleanCreation(value) {
     const v = value && typeof value === 'object' ? value : {};
@@ -273,7 +275,7 @@ export function initRunPage(options) {
     const video = basename(task.args?.video), p = currentProject();
     if (!p) { showGenerationError('当前项目尚未读取完成，不能载入任务参数。'); updateState(); return false; }
     observeTask(task);
-    const solver = task.args?.solver === 'temporal' ? 'temporal' : 'legacy';
+    const solver = solverMode(task.args?.solver);
     const original = taskOutput(task) || video.replace(/\.[^.]+$/, '') || 'animation';
     const safeBase = validName(original) ? original : validName(video.replace(/\.[^.]+$/, '')) ? video.replace(/\.[^.]+$/, '') : 'animation';
     const reserved = reservedOutputNames(p), retryBase = `${safeBase}_retry`;
@@ -575,11 +577,11 @@ export function initRunPage(options) {
     if (reason) { showGenerationError(reason); return; }
     const {p,v,mismatch} = pairing();
     const name = $('aniName').value.trim(), solver = $('aniSolver').value;
-    const resultName = name || v.name.replace(/\.[^.]+$/, '') + (solver === 'temporal' ? '_temporal' : '');
+    const resultName = name || v.name.replace(/\.[^.]+$/, '') + solverSuffix(solver);
     if (!validName(resultName)) { showGenerationError('视频默认结果名不合法，请手动填写结果名称。', 'aniName'); return; }
     let overwrite = false;
     if (p.outputs?.includes(resultName)) {
-      if (solver === 'temporal') { showGenerationError('同名实验结果已存在，请填写新的结果名称。', 'aniName'); return; }
+      if (solverMode(solver) !== 'legacy') { showGenerationError('同名实验结果已存在，请填写新的结果名称。', 'aniName'); return; }
       if (!window.confirm(`项目 ${p.name} 已有结果 ${resultName}。标准求解可能覆盖其中的结果文件。确认继续？建议填写新名称保留旧结果。`)) return;
       overwrite = true;
     }

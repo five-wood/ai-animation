@@ -794,12 +794,13 @@ async def new_job(body: dict):
             raise HTTPException(409, f"Video is manually associated with project '{bound_project}', "
                                 f"not '{project}'; verify the project and set args.confirm_mismatch=true "
                                 "to proceed. Manual associations do not automatically verify video identity")
-        if args.get("solver", "legacy") not in ("legacy", "temporal"):
+        solver = args.get("solver", "legacy")
+        if solver not in ("legacy", "temporal", "adaptive"):
             raise HTTPException(400, "Unknown solver")
         default_name = os.path.splitext(os.path.basename(args['video']))[0]
-        output_name = safe_name(args.get('name') or default_name + ('_temporal' if args.get('solver') == 'temporal' else ''))
+        output_name = safe_name(args.get('name') or default_name + ('' if solver == 'legacy' else '_' + solver))
         output_exists = os.path.exists(os.path.join(PROJ, project, 'out', output_name))
-        if output_exists and args.get('solver') == 'temporal':
+        if output_exists and solver != 'legacy':
             raise HTTPException(409, '实验结果名称已存在，请使用新名称。')
         if output_exists and args.get('overwrite') is not True:
             raise HTTPException(409, '结果名称已存在。请使用新名称保留旧结果，或明确确认覆盖。')

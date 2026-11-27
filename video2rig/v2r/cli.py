@@ -11,6 +11,7 @@ import os
 import sys
 import json
 import glob
+import math
 import time
 import shutil
 import argparse
@@ -128,10 +129,19 @@ def cmd_exam(a):
     exam(a.project, frames=a.frames, seed=a.seed, render=not a.reuse, compress=not a.clean, style=a.style)
 
 
+def nonnegative_finite(text):
+    value = float(text)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("expected a finite, nonnegative number")
+    return value
+
+
 def cmd_animate(a):
     from v2r.pipeline import animate
     animate(a.project, a.video, name=a.name, split=a.split, swap=a.swap, fps=a.fps,
-            max_frames=a.max_frames, force=a.force, calib_mode=a.calib, solver=a.solver, tta=a.tta)
+            max_frames=a.max_frames, force=a.force, calib_mode=a.calib, solver=a.solver, tta=a.tta,
+            layered=a.layered, primary_re=a.primary, limit_model=a.limit_model,
+            soft_limits=({"weight": a.soft_limits, "margin_deg": a.limit_margin} if a.soft_limits is not None else None))
 
 
 def cmd_stabilize(a):
@@ -283,13 +293,28 @@ def main(argv=None):
     s.add_argument("--fps", type=float, default=None)
     s.add_argument("--max-frames", type=int, default=None)
     s.add_argument("--force", action="store_true", help="continue even if the two views disagree")
-    s.add_argument("--solver", default="legacy", choices=["legacy", "temporal"],
-                   help="temporal: experimental reliability fusion + fps-normalized joint solve")
+    s.add_argument("--solver", default="legacy", choices=["legacy", "temporal", "adaptive"],
+                   help="temporal: reliability fusion + joint temporal solve; adaptive: experimental temporal "
+                        "solve with automatic segment direction, single-view and short-gap evidence")
     s.add_argument("--calib", default="auto", choices=["auto", "off"],
                    help="frame-0 re-framing correction (video starts from the reference picture)")
     s.add_argument("--tta", type=int, default=1,
                    help="read every panel N times (shifted / zoomed a little) and average the heatmaps; "
                         "about N times slower to read, small gain with the current reader (see work/analyze/research)")
+    s.add_argument("--layered", action="store_true",
+                   help="experimental: solve the Biped bones first (secondary keypoints ignored), then fit the "
+                        "secondary bones (hair, ...) with the Biped motion fixed")
+    s.add_argument("--primary", default=None,
+                   help="regex of primary bone names for --layered (default 3ds Max Biped: '^Bip\\d+( |$)')")
+    s.add_argument("--limit-model", choices=["euler", "cone"], default="euler",
+                   help="cone: convert the prepared rig's existing limits into swing ellipses + axial twist "
+                        "where supported; hinge joints retain their Euler limits")
+    s.add_argument("--soft-limits", type=nonnegative_finite, default=None, metavar="WEIGHT",
+                   help="experimental: use a quadratic penalty outside each joint's range (e.g. 0.03); "
+                        "limits.json reports when and by how much; omit to keep hard limits")
+    s.add_argument("--limit-margin", type=nonnegative_finite, default=20.0,
+                   help="with --soft-limits: extra degrees of solver range on each side (default 20, plus 25%% of the span); "
+                        "locked/hinge axes are not widened")
     s.set_defaults(fn=cmd_animate)
     a = p.parse_args(argv)
     if a.cmd in GPU_COMMANDS:

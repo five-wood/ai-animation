@@ -185,6 +185,9 @@ def time_map(T, sfps, tfps, anchors):
 # ----------------------------------------------------------------------------- resample
 def resample(rig, motion, s):
     """Sample motion (G, quat, eul, kp, fps) at fractional source times s (J,)."""
+    if "joint_cones_json" in motion:
+        # This standalone NumPy module must not import the PyTorch solver on its default path.
+        raise ValueError("retime does not yet support swing/twist-limited results; use the original export or an Euler-only solve")
     fk = RigFK(rig)
     G = np.asarray(motion["G"], float)
     Q = np.asarray(motion["quat"], float)

@@ -47,11 +47,18 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
                  depth_mode="numeric", depth_strength=.025, order_config=None,
                  robust_pos=0., robust_rot=0., front_vertical=1.0,
                  surface=None, masks=None, silhouette_strength=0., coverage_strength=0., silhouette_opts=None,
-                 dense=None, dense_strength=None):
+                 dense=None, dense_strength=None, soft_limits=None, matrix_trust=False,
+                 adaptive_evidence=False):
     """Warm fit followed by coupled root/local temporal refinement, no post-filter.
 
-    `initial` is optional for controlled ablations. When omitted, a bounded legacy fit
-    provides a common pose basin. No source file is mutated. Limits remain enforced.
+    `initial` is optional for controlled ablations. When omitted, a legacy fit
+    provides a common pose basin. No source file is mutated. `soft_limits` selects
+    the same widened bounds and outside-only penalty in both stages; None keeps hard limits.
+    For controlled geometry ablations, matrix_trust=True uses the same chordal warm-pose
+    trust for every active rotation regardless of the selected limit parameterization.
+    `adaptive_evidence` (off by default) substitutes fixed-segment direction and short
+    bracketed temporal evidence during refinement, not during the legacy initialization.
+    It does not infer visibility or alter the output rig. See v2r.adaptive_evidence.
 
     robust_pos / robust_rot (0 = off, the original quadratic penalties): Charbonnier scale of
     the world keypoint acceleration (body-size units, 30Hz reference) and of the local rotation
@@ -96,9 +103,16 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             raise ValueError("Invalid stationary segment start indices")
         if np.any((ss<0)&(sw>0)):
             raise ValueError("Unsupported stationary entries must have zero weight")
+    if not isinstance(adaptive_evidence, (bool, np.bool_)):
+        raise ValueError("adaptive_evidence must be boolean")
+    evidence = None
+    if adaptive_evidence:
+        from v2r.adaptive_evidence import AdaptiveEvidence
+        evidence = AdaptiveEvidence(rig, studio, uv, weights, X3, fps, device)
     if initial is None:
         initial = legacy_fit(rig, studio, uv, weights, X3, depth=depth if depth_mode=="numeric" else None,
-                             iters=warm_iters, device=device, verbose=verbose, fps=fps, front_vertical=front_vertical)
+                             iters=warm_iters, device=device, verbose=verbose, fps=fps, front_vertical=front_vertical,
+                             soft_limits=soft_limits)
     sk = Skeleton(rig, device=device)
     cams = Cams(studio, device=device)
     td = lambda x: torch.tensor(np.asarray(x), dtype=torch.float32, device=device)
@@ -110,14 +124,24 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
     tr0 = G0[:, :3, 3] - sk.center + np.einsum("tij,j->ti", R0, sk.center)
     r6 = torch.nn.Parameter(td(mat_to_rot6d(R0)))
     tr = torch.nn.Parameter(td(tr0))
-    lo, hi = sk.t_lim[..., 0], sk.t_lim[..., 1]
-    mid, half = (hi + lo) / 2, (hi - lo) / 2
-    pe = torch.nn.Parameter(torch.atanh(((td(E0) - mid) / half.clamp(min=1e-6)).clamp(-.9999, .9999)))
+    from v2r.pose_limits import PoseLimits
+    domain = PoseLimits(sk, soft_limits)
+    want_R = bool(domain.cone) or matrix_trust
+    R0_local = td(initial["local_rot"]) if want_R and "local_rot" in initial else None
+    E0_t = td(E0)
+    if want_R and R0_local is None:
+        R0_local = euler_xyz_t(E0_t)
+    pe = torch.nn.Parameter(domain.encode(E0_t, R0_local, cone_outside_margin=.03))
     t_uv, t_w = td(uv), td(weights)
     # Absolute weights preserve low confidence as weak evidence; don't normalise each view
     # to unit weight, which would make a completely occluded view as strong as the visible one.
     norm = max(float(np.mean(weights)), .05)
     w3 = td(np.min(weights, axis=1))
+    active_evidence = evidence is not None and evidence.active
+    image_w = t_w * evidence.pos_mix if active_evidence else t_w
+    depth_w = t_w * evidence.depth_mix[:,None] if active_evidence else t_w
+    if active_evidence:
+        w3 = w3 * evidence.tri_mix
     anchor_idx = torch.tensor(np.maximum(stationary_starts,0),dtype=torch.long,device=device) if stationary_starts is not None else None
     anchor_w = td(stationary_segment_weights) if stationary_segment_weights is not None else None
     t_X = td(X3)
@@ -139,7 +163,10 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             raise ValueError("silhouette terms need surface and masks")
         from v2r.silhouette import SilhouetteTerms
         with torch.no_grad():
-            ref_world, _ = sk.fk(td(G0), td(E0))
+            if R0_local is None:
+                ref_world, _ = sk.fk(td(G0), E0_t)
+            else:
+                ref_world, _ = sk.fk_active_rot(td(G0), R0_local)
         sil = SilhouetteTerms(sk, cams, surface, masks, scale_px, ref_world, **(silhouette_opts or {}))
     dense_t = None
     if dense is not None and dense_strength and any(v > 0 for v in dense_strength.values()):
@@ -149,23 +176,27 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
     def forward():
         R = rot6d_to_mat(r6)
         G = global_from_params(R, tr, sk.t_center)
-        E = mid + half * torch.tanh(pe)
-        world, kp = sk.fk(G, E)
-        return R, G, E, world, kp
+        E, R_local, limits_pose = domain.decode(pe)
+        world, kp = sk.fk(G, E) if R_local is None else sk.fk_active_rot(G, R_local)
+        return R, G, E, R_local, limits_pose, world, kp
 
     def objective():
-        R, G, E, world, kp = forward()
+        R, G, E, R_local, limits_pose, world, kp = forward()
         pred, z = cams.project_t(kp)
         e2 = (((pred - t_uv) / scale_px).square() * axis_w[None, :, None, :]).sum(-1)
         # Same robust image term as legacy for an interpretable comparison.
-        image = (t_w * (e2 / (e2 + .03 ** 2)) * .03 ** 2 * 1000).mean() / norm
+        image = (image_w * (e2 / (e2 + .03 ** 2)) * .03 ** 2 * 1000).mean() / norm
         pos3 = (w3 * ((kp-t_X).square().sum(-1) / sk.size ** 2).clamp(max=.04)).mean() * .5 / norm
         total = image + pos3
         info = {"image": image, "tri3d": pos3}
+        if active_evidence:
+            terms = evidence.extra_terms(pred, kp, scale_px, norm, sk.size)
+            total = total + sum(terms.values())
+            info.update(terms)
         if T > 2:
             a = (kp[2:] - 2*kp[1:-1] + kp[:-2]) / sk.size * dt_scale2
             world_acc = robust_square(a.square().sum(-1), robust_pos).mean() * position_strength
-            local_acc = rotation_acceleration_loss(euler_xyz_t(E), fps, robust_rot) * local_strength
+            local_acc = rotation_acceleration_loss(euler_xyz_t(E) if R_local is None else R_local, fps, robust_rot) * local_strength
             root_acc = rotation_acceleration_loss(R, fps) * root_strength
             centre_acc = (tr[2:] - 2*tr[1:-1] + tr[:-2]) / sk.size * dt_scale2
             centre_acc = centre_acc.square().sum(-1).mean() * position_strength
@@ -182,7 +213,7 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             info["image_stationary_segment"]=anchor_loss
         if dep is not None and depth_mode=="numeric":
             dz = (z-z.mean(-1,keepdim=True))/sk.size
-            depth_loss = (t_w*(dz-dep).square()).mean() * depth_strength / norm
+            depth_loss = (depth_w*(dz-dep).square()).mean() * depth_strength / norm
             total = total + depth_loss
             info["depth"] = depth_loss
         if order_data is not None:
@@ -203,8 +234,20 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
                 if s > 0:
                     total = total + v * s
                     info[k] = v * s
-        # Weak warm-pose trust for underdetermined twists; do not freeze real visible motion.
-        trust = (E-td(E0)).square().mean() * .0003
+        if domain.soft is not None:
+            lim_loss = domain.penalty(E, limits_pose)
+            total = total + lim_loss
+            info["limits"] = lim_loss
+        # Weak warm-pose trust for underdetermined twists; avoid Euler branch seams for cones.
+        if matrix_trust:
+            local = euler_xyz_t(E) if R_local is None else R_local
+            trust = (local - R0_local).square().sum((-1, -2)).mean() * (.0003 / 6)
+        elif R_local is None:
+            trust = (E-E0_t).square().mean() * .0003
+        else:
+            plain = (E[:, domain.plain] - E0_t[:, domain.plain]).square().sum((-1, -2))
+            cone = (R_local[:, domain.cone] - R0_local[:, domain.cone]).square().sum((-1, -2, -3)) * .5
+            trust = (plain + cone).mean() * (.0003 / (3 * sk.A))
         total = total + trust
         return total, info
 
@@ -229,11 +272,12 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
         return loss
     polish.step(closure)
     with torch.no_grad():
-        R,G,E,world,kp=forward()
+        R, G, E, R_local, _, world, kp = forward()
+        E = domain.output_euler(E, R_local)
         pred,_=cams.project_t(kp)
         loss,info=objective()
     G,E,world,kp,pred=[a.detach().cpu().numpy() for a in (G,E,world,kp,pred)]
-    return {"G":G,"eul":E,"world":world,"kp":kp,"proj":pred,
+    result = {"G":G,"eul":E,"world":world,"kp":kp,"proj":pred,
             "rep_px":np.linalg.norm(pred-uv,axis=-1),"skeleton":sk,
             "solver_info":{"mode":"temporal-v1-experimental","fps":float(fps),
                            "warm_iters":warm_iters,"refine_iters":iters,
@@ -241,9 +285,14 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
                            "root_strength":root_strength,
                            "robust_pos":robust_pos,"robust_rot":robust_rot,"front_vertical":front_vertical,
                            "objective":float(loss),"terms":{k:float(v) for k,v in info.items()},
-                           "contact_constraints":False,"post_filter":False,
+                           "contact_constraints":False,"post_filter":False,"matrix_trust":matrix_trust,
                            "image_stationary_segment_strength":stationary_anchor_strength,
                            "depth_mode":depth_mode,"depth_strength":depth_strength,
                            "silhouette_strength":silhouette_strength,"coverage_strength":coverage_strength,
                            "dense_strength":dense_strength,
+                           "soft_limits": domain.soft["opts"] if domain.soft is not None else None,
                            "order_gated_fraction":float(np.mean(order_data['gate']>0)) if order_data is not None and order_data['gate'].size else 0.}}
+    result['solver_info']['adaptive_evidence'] = evidence.summary if evidence is not None else {'enabled': False}
+    if R_local is not None:
+        result["local_rot"] = R_local.cpu().numpy()
+    return result

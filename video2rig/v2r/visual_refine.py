@@ -26,7 +26,9 @@ def visual_refine(project,source,name,video=None,strength=1000.,render=True):
     with open(os.path.join(project,'rig.json')) as f:rig=json.load(f)
     with open(os.path.join(project,'studio.json')) as f:studio=json.load(f)
     with open(os.path.join(src,'summary.json')) as f:summary=json.load(f)
+    from v2r.pose_limits import require_euler_motion
     with np.load(os.path.join(src,'motion.npz')) as z:motion={k:z[k].copy() for k in z.files}
+    require_euler_motion(motion, "visual_refine")
     with np.load(os.path.join(src,'reading.npz')) as z:reading={k:z[k].copy() for k in z.files}
     video=video or summary.get('source_video')
     if not video or not os.path.isfile(video):raise ValueError('Provide the original source video')

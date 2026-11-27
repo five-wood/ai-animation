@@ -12,6 +12,7 @@ from v2r.solve import fix_swaps, triangulate_all, consistency_report, fit, clean
 from v2r.viz import draw_kps, put_title, composite_bg
 from v2r.cli import run_blender
 from v2r.diagnostics import build_diagnostics, save_reading, make_diagnostic_video
+from v2r.limits import limit_report, resolve_options, soft_box
 
 
 def smooth_quats_sign(q):
@@ -67,12 +68,41 @@ def calibrate_first_frame(project, rig, uv, conf, n0=3):
 
 
 def animate(project, video, name=None, split="auto", swap=False, fps=None, max_frames=None, force=False,
-            device="cuda", render=True, iters=1500, calib_mode="auto", solver="legacy", tta=1):
+            device="cuda", render=True, iters=1500, calib_mode="auto", solver="legacy", tta=1,
+            layered=False, primary_re=None, soft_layer=None, soft_limits=None,
+            limit_model="euler"):
+    """layered: solve the Biped bones (primary_re, default 3ds Max "Bip001 ...") first without the keypoints
+    of secondary bones, then the secondary bones with the Biped motion fixed (v2r.solve_layered).
+    soft_layer (0..1, None = off): one joint solve, but keypoints that follow secondary bones (ears, hair) pass
+    only this fraction of their pull to the root and the Biped bones (geom.Skeleton soft_layer).
+    soft_limits (dict, None = hard limits): v2r.limits soft joint limits. Solved runs write limits.json."""
     t0 = time.time()
-    rig = json.load(open(os.path.join(project, "rig.json")))
-    studio = json.load(open(os.path.join(project, "studio.json")))
+    soft_limits = resolve_options(soft_limits)
+    if solver not in ("legacy", "temporal", "adaptive"):
+        raise ValueError("Unknown solver mode")
+    temporal = solver in ("temporal", "adaptive")
+    adaptive_evidence = solver == "adaptive"
+    experimental = (temporal or layered or soft_layer is not None or soft_limits is not None
+                    or limit_model != "euler")
+    with open(os.path.join(project, "rig.json"), encoding="utf-8") as f:
+        rig = json.load(f)
+    with open(os.path.join(project, "studio.json"), encoding="utf-8") as f:
+        studio = json.load(f)
+    if limit_model != "euler":
+        from v2r.pose_limits import configure_rig
+        rig = configure_rig(rig, limit_model)
+        config = rig["joint_limit_config"]
+        print(f"[v2r] joint limits: {len(config['cone_bones'])} swing cones estimated from rig limits, "
+              f"{len(config['euler_fallback_bones'])} unchanged Euler joints")
+    if soft_layer is not None:
+        if layered:
+            raise ValueError("soft_layer and layered are alternatives")
+        from v2r.geom import BIPED_RE as _BRE
+        rig = dict(rig, soft_layer={"influence": float(soft_layer), "primary_re": primary_re or _BRE})
     name = name or os.path.splitext(os.path.basename(video))[0]
     out = os.path.join(project, "out", name)
+    if experimental and os.path.isfile(os.path.join(out, "motion.npz")):
+        raise ValueError("Use a new output name for experimental results; original animation is preserved")
     os.makedirs(out, exist_ok=True)
     cams = Cams(studio)
 
@@ -86,14 +116,10 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
         panels.append(p)
     print(f"[v2r] video {video}: {len(frames)} frames @ {fps:.2f} fps, {frames[0].shape[1]}x{frames[0].shape[0]}, "
           f"split at x={sp}")
-    if solver not in ("legacy", "temporal"):
-        raise ValueError("Unknown solver mode")
-    if solver == "temporal" and os.path.isfile(os.path.join(out, "motion.npz")):
-        raise ValueError("Use a new output name for experimental results; original animation is preserved")
     model, st = load_reader(project, device)
     t1 = time.time()
     heat_quality = None
-    if solver == "temporal":
+    if temporal:
         uv, conf, dep, heat_quality = run_reader(model, st, panels, device, return_quality=True, tta=tta)
     else:
         uv, conf, dep = run_reader(model, st, panels, device, tta=tta)
@@ -111,7 +137,7 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
             f"{c['view']} scale {c['scale']:.3f} shift ({c['tx']:.1f},{c['ty']:.1f})px" for c in calib["views"]))
     # ---------------------------------------------------------------- check + 3D
     uv_raw = uv.copy()
-    if solver == "temporal":
+    if temporal:
         uv, conf, n_sw, permutation = fix_swaps(cams, rig, uv, conf, return_permutation=True)
         dep = np.take_along_axis(dep, permutation, axis=2)
         if heat_quality is not None:
@@ -128,8 +154,10 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
     print(f"[v2r] check: two-view consistency passed = {rep['same_move']} "
           f"(bad frames {rep['bad_frames']}/{len(frames)}, median ray miss {100 * rep['median_residual_rel']:.2f}% "
           f"of body size), near/far swaps fixed: {n_sw}")
-    json.dump(rep, open(os.path.join(out, "check.json"), "w"), indent=1)
-    json.dump(diagnostics, open(os.path.join(out, "diagnostics.json"), "w"), indent=1)
+    with open(os.path.join(out, "check.json"), "w", encoding="utf-8") as f:
+        json.dump(rep, f, indent=1)
+    with open(os.path.join(out, "diagnostics.json"), "w", encoding="utf-8") as f:
+        json.dump(diagnostics, f, indent=1)
     save_reading(out, uv, uv_raw, conf, dep, X, res, uv_reader=uv_reader)
     make_diagnostic_video(out, panels, uv, conf, res, rep, rig, studio, fps)
     if not rep["same_move"] and not force:
@@ -144,16 +172,31 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
                          "the video or using --force for an approximate result.")
     # ---------------------------------------------------------------- solve
     t2 = time.time()
-    if solver == "temporal":
+    if temporal:
         from v2r.observations import observation_weights
         from v2r.solve_temporal import fit_temporal
         conf_s, weight_details = observation_weights(rig, studio, uv, conf, res, fps, heat_quality)
         np.savez(os.path.join(out,"observation_weights.npz"), **weight_details)
+        if layered:
+            # Biped keypoint weights must not depend on secondary keypoints (edge / common-motion evidence)
+            from v2r.solve_layered import split_layers, primary_weights, BIPED_RE
+            lay = split_layers(rig, primary_re or BIPED_RE)
+            hq = heat_quality or {}
+            names = [n for n in ("ambiguity_ratio", "spread_px") if n in hq]
+            conf_s = primary_weights(
+                rig, lay,
+                lambda r, u, c, rr, *h: observation_weights(r, studio, u, c, rr, fps, dict(zip(names, h)))[0],
+                uv, conf, ("tk", res), *[hq[n] for n in names])
         X_fit, _ = triangulate_all(cams, uv, conf_s)
         # robust acceleration penalties keep abrupt stops (impacts) sharp; see
         # work/analyze/research/前沿对照与优化路线.md for the A/B on m11101 and lizard
-        sol = fit_temporal(rig,studio,uv,conf_s,X_fit,fps,depth=dep,device=device,
-                           robust_pos=0.003,robust_rot=0.02)
+        if layered:
+            from v2r.solve_layered import solve_layered, BIPED_RE
+            sol = solve_layered(rig, studio, uv, conf_s, X_fit, fps, depth=dep, mode="temporal", device=device,
+                                primary_re=primary_re or BIPED_RE, soft_limits=soft_limits, adaptive_evidence=adaptive_evidence)
+        else:
+            sol = fit_temporal(rig,studio,uv,conf_s,X_fit,fps,depth=dep,device=device,
+                               robust_pos=0.003,robust_rot=0.02,soft_limits=soft_limits,adaptive_evidence=adaptive_evidence)
         with open(os.path.join(out,"solver.json"),"w") as f:
             json.dump(sol["solver_info"],f,indent=1)
         print(f"[v2r] experimental reliability weights: median {np.median(conf_s):.3f}; "
@@ -162,16 +205,61 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
         # frames that failed the check get less trust; jumping / non-crossing detections too
         conf_s = conf * np.where(np.array(rep["bad_mask"])[:, None, None], 0.3, 1.0)
         conf_s, n_jump, n_miss = clean_tracks(uv, conf_s, res)
+        if layered:
+            # Biped keypoint weights from Biped keypoints only: bad frames, jump and ray checks without hair etc.
+            from v2r.solve_layered import split_layers, primary_weights, BIPED_RE
+            lay = split_layers(rig, primary_re or BIPED_RE)
+
+            def legacy_weights(r, u, c, rr):
+                X_, res_ = triangulate_all(cams, u, c)
+                bad = np.array(consistency_report(cams, r, X_, res_, c, u)["bad_mask"])
+                return clean_tracks(u, c * np.where(bad[:, None, None], 0.3, 1.0), rr)[0]
+
+            conf_s = primary_weights(rig, lay, legacy_weights, uv, conf, ("tk", res))
         print(f"[v2r] down-weighted {n_jump} jumping and {n_miss} non-crossing detections "
               f"of {conf.size}")
         X_fit, _ = triangulate_all(cams, uv, conf_s)
-        sol = fit(rig, studio, uv, conf_s, X_fit, depth=dep, device=device, iters=iters)
+        if layered:
+            from v2r.solve_layered import solve_layered, BIPED_RE
+            sol = solve_layered(rig, studio, uv, conf_s, X_fit, fps, depth=dep, mode="legacy", device=device,
+                                primary_re=primary_re or BIPED_RE, iters=iters, soft_limits=soft_limits)
+            with open(os.path.join(out, "solver.json"), "w") as f:
+                json.dump(sol["solver_info"], f, indent=1)
+        else:
+            sol = fit(rig, studio, uv, conf_s, X_fit, depth=dep, device=device, iters=iters, soft_limits=soft_limits)
     sk = sol["skeleton"]
-    quat = smooth_quats_sign(sk.local_quats(sol["eul"]))
+    local_rot = sol.get("local_rot")
+    lrep = limit_report(sol["eul"], rig, soft_box(sk, soft_limits), fps=fps, local_rot=local_rot)
+    with open(os.path.join(out, "limits.json"), "w", encoding="utf-8") as f:
+        json.dump(lrep, f, indent=1, allow_nan=False)
+    limit_summary = {k: lrep[k] for k in ("mode", "tol_deg", "outside_frame_count", "frames_any_outside")}
+    limit_summary["report"] = "limits.json"
+    if "joint_limit_config" in lrep:
+        limit_summary.update(model=lrep.get("model", "euler"), **lrep["joint_limit_config"])
+    diagnostics["joint_limits"] = limit_summary
+    with open(os.path.join(out, "diagnostics.json"), "w", encoding="utf-8") as f:
+        json.dump(diagnostics, f, indent=1)
+    detail = ""
+    if lrep["channels"]:
+        top = lrep["channels"][0]
+        label = f"{top['bone']} {top['axis']}"
+        if lrep["outside_frame_count"]:
+            detail = f"; worst: {label}, {top['max_excess_deg']:.2f} deg at frame {top['peak_frame']} (zero-based)"
+        else:
+            detail = f"; most at edge: {label} ({top['frames_at_edge']:.0%})"
+    print(f"[v2r] limits ({lrep['mode']}): {lrep['outside_frame_count']}/{lrep['frames']} frames outside "
+          f"(>{lrep['tol_deg']:g} deg){detail}")
+    quat = smooth_quats_sign(sk.local_quats(sol["eul"]) if local_rot is None else sk.local_quats_from_rot(local_rot))
     rep_px = sol["rep_px"]
     print(f"[v2r] solved in {time.time() - t2:.1f}s; reprojection error median {np.median(rep_px):.2f}px "
           f"p90 {np.percentile(rep_px, 90):.2f}px")
-    np.savez(os.path.join(out, "motion.npz"), G=sol["G"], quat=quat, eul=sol["eul"], kp=sol["kp"], fps=fps)
+    limit_metadata = {}
+    if local_rot is not None:
+        limit_metadata["joint_cones_json"] = json.dumps({b["name"]: b["joint_cone"] for b in rig["bones"]
+                                                         if b.get("active") and b.get("joint_cone") is not None},
+                                                        allow_nan=False)
+    np.savez(os.path.join(out, "motion.npz"), G=sol["G"], quat=quat, eul=sol["eul"], kp=sol["kp"], fps=fps,
+             **limit_metadata)
     save_reading(out, uv, uv_raw, conf, dep, X, res, uv_reader=uv_reader, X_fit=X_fit, conf_fit=conf_s)
     # ---------------------------------------------------------------- export + preview
     t3 = time.time()
@@ -183,14 +271,17 @@ def animate(project, video, name=None, split="auto", swap=False, fps=None, max_f
         make_lab_video(project, out, panels, uv, conf, sol["proj"], fps, rig, studio)
     summary = {"frames": len(frames), "fps": fps,
                "source_video": os.path.abspath(video), "split_x": sp, "swap": bool(swap),
-               "solver": solver, "experimental": solver == "temporal",
+               "solver": solver, "experimental": experimental,
+               "layered": bool(layered), "soft_layer": soft_layer, "soft_limits": soft_limits,
+               "joint_limits": limit_summary,
                "status": "forced_preview" if rep["forced"] else "complete", "forced": rep["forced"],
                "check": {k: rep[k] for k in
                                                             ("same_move", "bad_frames", "median_residual_rel",
                                                              "label_swaps_fixed")},
                "reproj_px_median": float(np.median(rep_px)), "reproj_px_p90": float(np.percentile(rep_px, 90)),
                "seconds": time.time() - t0}
-    json.dump(summary, open(os.path.join(out, "summary.json"), "w"), indent=1)
+    with open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=1)
     print(f"[v2r] done in {time.time() - t0:.0f}s: {out}")
     return out, sol, summary
 

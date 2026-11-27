@@ -165,6 +165,38 @@ def global_from_params(Rg, tr, c):
 
 
 # ----------------------------------------------------------------------------- skeleton
+BIPED_RE = r"^Bip\d+( |$)"
+
+
+def layer_masks(rig, primary_re=BIPED_RE):
+    """Primary active bones (name matches primary_re, plus any active bone that carries one) and the keypoints
+    whose position depends on the rotation of a secondary (other) active bone.  Returns (sorted primary bone
+    indices, bool (K,) secondary-keypoint mask).  A head keypoint sits at its bone's pivot: its own bone's
+    rotation does not move it."""
+    import re
+    bones, kps = rig["bones"], rig["keypoints"]
+    rx = re.compile(primary_re)
+    active = [i for i, b in enumerate(bones) if b["active"]]
+    primary = {i for i in active if rx.search(bones[i]["name"])}
+    for b in bones:
+        if rx.search(b["name"]):
+            p = b["parent"]
+            while p >= 0:
+                if bones[p]["active"]:
+                    primary.add(p)
+                p = bones[p]["parent"]
+    sec = set(active) - primary
+    kp_sec = np.zeros(len(kps), bool)
+    for n, k in enumerate(kps):
+        chain = [] if k["type"] == "head" else [k["bone"]]
+        p = bones[k["bone"]]["parent"]
+        while p >= 0:
+            chain.append(p)
+            p = bones[p]["parent"]
+        kp_sec[n] = any(c in sec for c in chain)
+    return sorted(primary), kp_sec
+
+
 class Skeleton:
     def __init__(self, rig, device="cpu", dtype=torch.float32):
         self.rig = rig
@@ -206,9 +238,54 @@ class Skeleton:
         self.t_kp_tail_len = t(self.kp_tail_len)
         self.t_kp_local = t(self.kp_local)
         self.device, self.dtype = device, dtype
+        # optional soft layering (rig["soft_layer"] = {"influence": a, "primary_re": regex}): keypoints that follow a
+        # secondary (non-primary) active bone pass only the fraction a of their gradient to the root and the primary
+        # bones; their own bones get the full gradient.  Values are unchanged.  Without the key: plain FK.
+        self.soft = None
+        sl = rig.get("soft_layer")
+        if sl:
+            prim_act, kp_sec = layer_masks(rig, sl.get("primary_re", BIPED_RE))
+            a = float(sl.get("influence", 0.2))
+            if not 0.0 <= a <= 1.0:
+                raise ValueError("soft_layer influence must be in [0, 1]")
+            if kp_sec.any() and a < 1.0:
+                pos = {b: j for j, b in enumerate(self.active)}
+                self.soft = {"influence": a,
+                             "prim_cols": torch.tensor([pos[b] for b in prim_act], dtype=torch.long, device=device),
+                             "kp_sec": torch.tensor(kp_sec, device=device)}
 
     def fk(self, G, eul_active):
         """G (T,4,4) torch, eul_active (T,A,3) radians -> world (T,B,4,4), kps (T,K,3)."""
+        world, kp = self._fk(G, eul_active)
+        s = self.soft
+        if s is not None and torch.is_grad_enabled() and (G.requires_grad or eul_active.requires_grad):
+            # same values, gradient into root / primary channels only through the plain path, scaled by a
+            E_det = eul_active.clone()
+            E_det[:, s["prim_cols"]] = E_det[:, s["prim_cols"]].detach()
+            _, kp_det = self._fk(G.detach(), E_det)
+            a = s["influence"]
+            m = s["kp_sec"][None, :, None]
+            kp = torch.where(m, kp_det + a * (kp - kp_det), kp)
+        return world, kp
+
+    def fk_active_rot(self, G, R_active):
+        """FK from active rest-local rotation matrices; preserve optional layer gradients."""
+        def run(global_transform, active):
+            R = torch.eye(3, dtype=self.dtype, device=self.device).expand(len(G), self.B, 3, 3).clone()
+            R[:, self.active] = active
+            return self.fk_rot(global_transform, R)
+
+        world, kp = run(G, R_active)
+        s = self.soft
+        if s is not None and torch.is_grad_enabled() and (G.requires_grad or R_active.requires_grad):
+            detached = R_active.clone()
+            detached[:, s["prim_cols"]] = R_active[:, s["prim_cols"]].detach()
+            _, kp_det = run(G.detach(), detached)
+            a = s["influence"]
+            kp = torch.where(s["kp_sec"][None, :, None], kp_det + a * (kp - kp_det), kp)
+        return world, kp
+
+    def _fk(self, G, eul_active):
         T = G.shape[0]
         E = torch.zeros(T, self.B, 3, dtype=self.dtype, device=self.device)
         if self.A:
@@ -242,7 +319,7 @@ class Skeleton:
         if getattr(self, "_rest_world", None) is None:
             with torch.no_grad():
                 eye = torch.eye(4, dtype=self.dtype, device=self.device)[None]
-                w, _ = self.fk(eye, torch.zeros(1, self.A, 3, dtype=self.dtype, device=self.device))
+                w, _ = self._fk(eye, torch.zeros(1, self.A, 3, dtype=self.dtype, device=self.device))
             self._rest_world = w[0]
             self._rest_world_inv = torch.linalg.inv(w[0].double()).to(self.dtype)
         return self._rest_world
@@ -275,6 +352,13 @@ class Skeleton:
         E = np.zeros((T, self.B, 3))
         E[:, self.active] = eul_active
         q = mat_to_quat_np(euler_xyz_np(E))
+        return q
+
+    def local_quats_from_rot(self, R_active):
+        """Convert active rest-local rotations to all-bone wxyz quaternions for export."""
+        q = np.zeros((len(R_active), self.B, 4))
+        q[..., 0] = 1.0
+        q[:, self.active] = mat_to_quat_np(R_active)
         return q
 
     def bone_dirs(self, world):

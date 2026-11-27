@@ -2,8 +2,8 @@
 
 1. fix left/right (near/far) label swaps per view using the other camera
 2. triangulate ("the two lines cross") -> per-frame 3D joints + consistency score
-3. fit the skeleton: global transform + local joint rotations, every joint kept
-   inside its limits, reprojection + 3D + depth-order + smoothness terms.
+3. fit the skeleton: global transform + local joint rotations, hard limits by default,
+   reprojection + 3D + depth-order + smoothness terms.
 """
 import math
 import numpy as np
@@ -206,7 +206,9 @@ def view_axis_weights(studio, front_vertical=1.0, device="cpu"):
 
 def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smooth=1.0, w_depth=0.05,
         verbose=True, fps=None, front_vertical=1.0,
-        surface=None, masks=None, silhouette_strength=0., coverage_strength=0., silhouette_opts=None):
+        surface=None, masks=None, silhouette_strength=0., coverage_strength=0., silhouette_opts=None,
+        soft_limits=None):
+    # soft_limits: None = hard limit box (original); dict = v2r.limits soft limits (wider box + penalty).
     # None preserves the original legacy behaviour. Experimental warm starts supply
     # fps to express acceleration penalties in the same 30Hz-reference units.
     # silhouette_strength / coverage_strength (0 = off): v2r.silhouette terms, in the last (fine) stage only,
@@ -224,12 +226,11 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
     r6 = torch.nn.Parameter(tdev(mat_to_rot6d(Rg0)))
     trp = torch.nn.Parameter(tdev(tr0))
     pe = torch.nn.Parameter(torch.zeros(T, sk.A, 3, device=device))
-    lim = sk.t_lim  # (A,3,2)
-    mid, half = (lim[..., 0] + lim[..., 1]) / 2, (lim[..., 1] - lim[..., 0]) / 2
-    # start the soft-limited parameters at zero rotation
+    from v2r.pose_limits import PoseLimits
+    domain = PoseLimits(sk, soft_limits)
+    # Start at the feasible pose nearest zero rotation, just inside the domain for gradients.
     with torch.no_grad():
-        z = (-mid / half.clamp(min=1e-6)).clamp(-0.95, 0.95)
-        pe.copy_(torch.atanh(z)[None].expand(T, -1, -1))
+        pe.copy_(domain.encode(torch.zeros_like(pe), margin=.05))
     t_uv, t_conf = tdev(uv), tdev(conf)
     t_X3 = tdev(X3)
     t_w3 = tdev(conf.min(1))
@@ -241,27 +242,34 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
     def forward():
         Rg = rot6d_to_mat(r6)
         G = global_from_params(Rg, trp, c)
-        eul = mid + half * torch.tanh(pe)
-        world, kp = sk.fk(G, eul)
-        return G, eul, world, kp
+        eul, R, limits_pose = domain.decode(pe)
+        world, kp = sk.fk(G, eul) if R is None else sk.fk_active_rot(G, R)
+        return G, eul, R, limits_pose, world, kp
 
     sil = [None]
     use_sil = silhouette_strength > 0 or coverage_strength > 0
     if use_sil and (surface is None or masks is None):
         raise ValueError("silhouette terms need surface and masks")
 
-    def losses(kp, eul, stage, world=None):
+    def losses(kp, eul, R, limits_pose, stage, world=None):
         puv, pz = cams.project_t(kp)  # (T,V,K,2), (T,V,K)
-        e = ((puv - t_uv).square() * axis_w[None, :, None, :]).sum(-1).sqrt() / size_px
-        l_rep = (t_conf * (e ** 2 / (e ** 2 + 0.03 ** 2)) * 0.03 ** 2 * 1e3).mean()  # Geman-McClure
+        err2 = ((puv - t_uv).square() * axis_w[None, :, None, :]).sum(-1)
+        # Preserve the historical arithmetic on the default path. The cone path avoids the
+        # spurious undefined sqrt gradient of a perfect fit, as in the temporal solver.
+        if R is None:
+            e = err2.sqrt() / size_px
+            robust_err = e ** 2 / (e ** 2 + 0.03 ** 2)
+        else:
+            e2 = err2 / max(size_px, 1.0) ** 2
+            robust_err = e2 / (e2 + 0.03 ** 2)
+        l_rep = (t_conf * robust_err * 0.03 ** 2 * 1e3).mean()  # Geman-McClure
         l_3d = (t_w3 * ((kp - t_X3).norm(dim=-1) / size).clamp(max=0.2) ** 2).mean() * 10
         l = l_rep + (l_3d if stage < 2 else 0.2 * l_3d)
         out = {"rep": l_rep.item(), "3d": l_3d.item()}
         if T > 2:
             acc = kp[2:] - 2 * kp[1:-1] + kp[:-2]
             l_s = (acc.norm(dim=-1) / size).pow(2).mean() * 50 * w_smooth
-            ea = eul[2:] - 2 * eul[1:-1] + eul[:-2]
-            l_s = l_s + ea.pow(2).mean() * 0.5 * w_smooth
+            l_s = l_s + domain.legacy_acceleration(eul, R) * 0.5 * w_smooth
             l_s = l_s * temporal_scale
             l = l + l_s
             out["smooth"] = l_s.item()
@@ -278,6 +286,10 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
             if coverage_strength > 0:
                 l = l + coverage * coverage_strength
                 out["coverage"] = coverage.item() * coverage_strength
+        if domain.soft is not None:
+            l_lim = domain.penalty(eul, limits_pose)
+            l = l + l_lim
+            out["limits"] = l_lim.item()
         l = l + 1e-3 * pe.pow(2).mean()  # mild preference for the middle of the range
         return l, out
 
@@ -286,12 +298,12 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
         if si == 2 and use_sil:
             from v2r.silhouette import SilhouetteTerms
             with torch.no_grad():
-                _, _, ref_world, _ = forward()
+                _, _, _, _, ref_world, _ = forward()
             sil[0] = SilhouetteTerms(sk, cams, surface, masks, size_px, ref_world, **(silhouette_opts or {}))
         opt = torch.optim.Adam(params, lr=lr)
         for it in range(n):
-            G, eul, world, kp = forward()
-            l, info = losses(kp, eul, si, world)
+            G, eul, R, limits_pose, world, kp = forward()
+            l, info = losses(kp, eul, R, limits_pose, si, world)
             opt.zero_grad()
             l.backward()
             opt.step()
@@ -299,8 +311,12 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
                 print(f"[v2r] solve stage {si} it {it} loss {l.item():.5f} " +
                       " ".join(f"{k} {v:.5f}" for k, v in info.items()), flush=True)
     with torch.no_grad():
-        G, eul, world, kp = forward()
+        G, eul, R, _, world, kp = forward()
+        eul = domain.output_euler(eul, R)
         puv, _ = cams.project_t(kp)
     G, eul, world, kp, puv = [x.detach().cpu().numpy() for x in (G, eul, world, kp, puv)]
     rep_px = np.linalg.norm(puv - uv, axis=-1)
-    return {"G": G, "eul": eul, "world": world, "kp": kp, "proj": puv, "rep_px": rep_px, "skeleton": sk}
+    result = {"G": G, "eul": eul, "world": world, "kp": kp, "proj": puv, "rep_px": rep_px, "skeleton": sk}
+    if R is not None:
+        result["local_rot"] = R.cpu().numpy()
+    return result

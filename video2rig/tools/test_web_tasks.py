@@ -99,6 +99,15 @@ class TasksAPITests(unittest.TestCase):
             self.submit(solver='temporal',overwrite=True)
         self.assertEqual(raised.exception.status_code,409)
 
+    def test_adaptive_default_and_experimental_collision_guard(self):
+        result = self.submit(solver='adaptive')
+        self.assertEqual(result['args']['solver'], 'adaptive')
+        self.assertEqual(result['args']['name'], 'clip_adaptive')
+        (self.root / 'projects/alpha/out/clip_adaptive').mkdir(parents=True)
+        with self.assertRaises(server.HTTPException) as raised:
+            self.submit(solver='adaptive',overwrite=True)
+        self.assertEqual(raised.exception.status_code,409)
+
     def test_names_are_checked_and_cli_cancel_never_signals(self):
         with self.assertRaises(server.HTTPException):
             self.submit(name='../escape')
