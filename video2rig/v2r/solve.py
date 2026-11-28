@@ -9,7 +9,7 @@ import math
 import numpy as np
 import torch
 
-from v2r.geom import Cams, Skeleton, triangulate, kabsch, rot6d_to_mat, mat_to_rot6d, global_from_params
+from v2r.geom import Cams, Skeleton, triangulate, kabsch, rot6d_to_mat, mat_to_rot6d, global_from_params, euler_xyz_t
 
 
 # ----------------------------------------------------------------------------- triangulation + checks
@@ -177,18 +177,33 @@ def clean_tracks(uv, conf, res=None, size_px=None, win=3, jump=0.08, miss=0.05):
 
 
 # ----------------------------------------------------------------------------- skeleton fit
-def init_global(sk, X, w):
-    """Per-frame rigid fit of the rest keypoints to the triangulated ones (core joints weigh more)."""
+def init_global(sk, X, w, stereo=None):
+    """Per-frame rigid seed; if supplied, `stereo` excludes unsupported DLT points."""
     T = X.shape[0]
-    Rg = np.zeros((T, 3, 3))
+    Rg = np.tile(np.eye(3), (T, 1, 1))
     tr = np.zeros((T, 3))
+    valid = np.ones(T, bool)
     c = sk.center
     for t in range(T):
-        R, tt = kabsch(sk.rest_kp, X[t], w[t] + 1e-3)
+        if stereo is None:
+            R, tt = kabsch(sk.rest_kp, X[t], w[t] + 1e-3)
+        else:
+            keep = stereo[t]
+            a, b = sk.rest_kp[keep], X[t, keep]
+            if len(a) < 3 or any(np.linalg.matrix_rank(q - q.mean(0), tol=sk.size * 1e-5) < 2 for q in (a, b)):
+                valid[t] = False
+                continue
+            R, tt = kabsch(a, b, w[t, keep])
         Rg[t] = R
         # G = T(c+tr) R T(-c)  ->  x' = R x + (c + tr - R c)
         tr[t] = tt - c + R @ c
-    # temporal continuity of rotation (no flips)
+    # Initialisation only: reuse the nearest valid rigid seed. If none exists
+    # retain identity; the surviving 2D evidence can still move the root.
+    anchors = np.flatnonzero(valid)
+    if anchors.size:
+        for t in np.flatnonzero(~valid):
+            near = anchors[np.abs(anchors - t).argmin()]
+            Rg[t], tr[t] = Rg[near], tr[near]
     return Rg, tr
 
 
@@ -207,7 +222,8 @@ def view_axis_weights(studio, front_vertical=1.0, device="cpu"):
 def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smooth=1.0, w_depth=0.05,
         verbose=True, fps=None, front_vertical=1.0,
         surface=None, masks=None, silhouette_strength=0., coverage_strength=0., silhouette_opts=None,
-        soft_limits=None):
+        soft_limits=None, occlusion=None):
+    # occlusion: internal adaptive warm-start gates; its inputs() have already been applied.
     # soft_limits: None = hard limit box (original); dict = v2r.limits soft limits (wider box + penalty).
     # None preserves the original legacy behaviour. Experimental warm starts supply
     # fps to express acceleration penalties in the same 30Hz-reference units.
@@ -221,7 +237,9 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
     # weights: core (non-limb) joints help the global fit
     core = np.array([1.0 if k["side"] == "M" else 0.3 for k in rig["keypoints"]])
     wk = conf.min(1) * core[None]
-    Rg0, tr0 = init_global(sk, X3, wk)
+    masked = occlusion is not None and occlusion.has_missing
+    gap = occlusion is not None and occlusion.has_gap
+    Rg0, tr0 = init_global(sk, X3, wk, occlusion.stereo if masked else None)
     tdev = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32, device=device)
     r6 = torch.nn.Parameter(tdev(mat_to_rot6d(Rg0)))
     trp = torch.nn.Parameter(tdev(tr0))
@@ -230,11 +248,12 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
     domain = PoseLimits(sk, soft_limits)
     # Start at the feasible pose nearest zero rotation, just inside the domain for gradients.
     with torch.no_grad():
-        pe.copy_(domain.encode(torch.zeros_like(pe), margin=.05))
+        start = domain.encode(torch.zeros_like(pe), margin=.05)
+        pe.copy_(occlusion.seed(start, domain) if gap else start)
     t_uv, t_conf = tdev(uv), tdev(conf)
     t_X3 = tdev(X3)
     t_w3 = tdev(conf.min(1))
-    size_px = float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1)))
+    size_px = occlusion.scale_px if masked else float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1)))
     t_dep = tdev(depth) if depth is not None else None
     c = sk.t_center
     axis_w = view_axis_weights(studio, front_vertical, device)
@@ -256,7 +275,7 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
         err2 = ((puv - t_uv).square() * axis_w[None, :, None, :]).sum(-1)
         # Preserve the historical arithmetic on the default path. The cone path avoids the
         # spurious undefined sqrt gradient of a perfect fit, as in the temporal solver.
-        if R is None:
+        if R is None and not masked:
             e = err2.sqrt() / size_px
             robust_err = e ** 2 / (e ** 2 + 0.03 ** 2)
         else:
@@ -268,14 +287,18 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
         out = {"rep": l_rep.item(), "3d": l_3d.item()}
         if T > 2:
             acc = kp[2:] - 2 * kp[1:-1] + kp[:-2]
-            l_s = (acc.norm(dim=-1) / size).pow(2).mean() * 50 * w_smooth
+            acc2 = (acc.norm(dim=-1) / size).pow(2)
+            if masked:
+                acc2 = acc2 * occlusion.acc_valid
+            l_s = acc2.mean() * 50 * w_smooth
             l_s = l_s + domain.legacy_acceleration(eul, R) * 0.5 * w_smooth
             l_s = l_s * temporal_scale
             l = l + l_s
             out["smooth"] = l_s.item()
         if t_dep is not None and w_depth > 0:
-            dz = (pz - pz.mean(-1, keepdim=True)) / size
-            l_d = (t_conf * (dz - t_dep).pow(2)).mean() * w_depth
+            dz = (occlusion.depth_residual(pz, t_dep, size) if masked else
+                  (pz - pz.mean(-1, keepdim=True)) / size - t_dep)
+            l_d = (t_conf * dz.pow(2)).mean() * w_depth
             l = l + l_d
             out["depth"] = l_d.item()
         if sil[0] is not None and stage == 2:
@@ -290,7 +313,12 @@ def fit(rig, studio, uv, conf, X3, depth=None, iters=1500, device="cuda", w_smoo
             l_lim = domain.penalty(eul, limits_pose)
             l = l + l_lim
             out["limits"] = l_lim.item()
-        l = l + 1e-3 * pe.pow(2).mean()  # mild preference for the middle of the range
+        mid_cost = pe.pow(2)
+        if gap:
+            fallback = occlusion.local_terms(euler_xyz_t(eul) if R is None else R)
+            l = l + sum(fallback.values())
+            mid_cost = mid_cost.masked_fill(occlusion.gap[..., None], 0.)
+        l = l + 1e-3 * mid_cost.mean()  # mild mid-range preference only where supported
         return l, out
 
     stages = [([r6, trp], 0.02, iters // 5), ([r6, trp, pe], 0.03, iters), ([r6, trp, pe], 0.005, iters // 3)]

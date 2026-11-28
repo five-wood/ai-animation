@@ -152,7 +152,8 @@ def solve(c, enabled):
                                     'review_px': {str(f): float(err[f - FRAMES[0], i, j]) for f in REVIEW}}
                                  for k, j in zip(ARM_LABELS, c['chain'])} for i, v in enumerate(VIEWS)},
               'peak_relative_wrist_z_pct_size': float(height.max()), 'peak_frame': int(FRAMES[height.argmax()]),
-              'adaptive_evidence': ae, 'final_objective_terms': info['terms']}
+              'adaptive_evidence': ae, 'occlusion_fallback': info.get('occlusion_fallback'),
+              'final_objective_terms': info['terms']}
     arrays = {'proj': s['proj'], 'G': s['G'], 'eul': s['eul'], 'kp': s['kp'], 'relative_wrist_z_pct': height}
     return result, arrays
 
@@ -160,8 +161,11 @@ def solve(c, enabled):
 def trace_arm_gates(c, summary):
     """Replay fixed pre-fit gates (not another fit) for exact frame/segment attribution."""
     from v2r.adaptive_evidence import AdaptiveEvidence
-    e = AdaptiveEvidence(c['rig'], c['studio'], c['uv'].astype(float), c['weights'].astype(float),
-                         c['X3'].astype(float), c['fps'], 'cpu')
+    from v2r.occlusion import OcclusionFallback
+    uv, w, X = (c[key].astype(float) for key in ('uv', 'weights', 'X3'))
+    fallback = OcclusionFallback(Skeleton(c['rig']), c['studio'], uv, w, c['fps'])
+    uv, w, X, _ = fallback.inputs(uv, w, X, None)
+    e = AdaptiveEvidence(c['rig'], c['studio'], uv, w, X, c['fps'], 'cpu')
     if e.summary != summary:
         raise RuntimeError('Replayed gates do not reproduce the solver-reported counts')
     trace = {}
@@ -181,6 +185,7 @@ def trace_arm_gates(c, summary):
             for f in REVIEW:
                 i = f - FRAMES[0]
                 trace[label]['review'][str(f)] = {
+                    'both_views_abstained': bool(fallback.missing[i, b]),
                     'single_view': bool(single[i]), 'bridge_weight': float(bridge[i]),
                     'tri_weight_multiplier': float(e.tri_mix[i, b]),
                     'numeric_depth_weight_multiplier': float(e.depth_mix[i, b]),
@@ -190,7 +195,7 @@ def trace_arm_gates(c, summary):
 
 def implementation_sha256():
     return {n: hashlib.sha256((ROOT/'video2rig/v2r'/n).read_bytes()).hexdigest()
-            for n in ('adaptive_evidence.py', 'solve_temporal.py')}
+            for n in ('adaptive_evidence.py', 'solve_temporal.py', 'occlusion.py')}
 
 
 def benchmark(c):

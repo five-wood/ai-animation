@@ -292,15 +292,20 @@ without asking the artist to mark uncertain bones or alter lengths:
   a weak prior only along the good camera ray. When both views are weak, or the stereo depth is strongly
   contradicted, two good bracketing directions can guide the segment in 3D. Only gaps with anchor-to-anchor
   separation ≤0.22 s qualify. Do not extrapolate across long gaps, clip boundaries or opposing directions.
-- Otherwise rely on the existing FK, joint constraints and temporal terms. Never stretch the exported
-  skeleton, force a held pose, claim a visibility/identity label, or promote a weak hypothesis to a
-  measured key. There is **no** claim of restoring a unique motion where the source does not show it.
+- When no in-frame view reaches the low-support threshold, ignore that point's guessed UV, DLT and
+  depth in the fit. Check the markers a rotation can move, not its own pivot. One surviving tail,
+  off-axis marker or descendant vetoes the full-rotation fallback. If none survive, discourage
+  **local** angular drift so the limb can still travel with its parent. At a clip boundary seed from
+  the nearest supported local pose; with no anchor anywhere prefer a feasible pose near rest.
+  Neither fallback stretches the skeleton, hard-locks a world position or recovers a unique hidden motion.
 
-The heuristic gates are fixed before refinement, not chosen from the current fit's residual; the legacy
-warm initialization is unchanged. The technical summary is in `solver.json` (in each stage for layered
-solves); these are segment-frame counts, not instructions for the animator. Standard generation remains
-the default. `python tools/test_adaptive_evidence.py` exercises the gates on CPU. For evidence and
-limitations, including two missed evaluation targets, see the [validation notes](docs/adaptive-evidence.md).
+Gates are fixed from the observations, not from the current fit's residual. In adaptive mode both the
+warm fit and refinement abstain on all-view low support. `solver.json` records `occlusion_fallback`
+with inclusive, zero-based unsupported ranges by bone (per stage in layered solves). Raw readings and
+the upstream identity/consistency checks are unchanged. Standard and plain temporal modes remain available.
+CPU checks: `python tools/test_adaptive_evidence.py` and `python tools/test_occlusion_fallback.py`.
+See the [paired results and limitations](docs/adaptive-evidence.md), including the missing-subtree tests,
+the real clip without motion ground truth, and the two pre-existing missed targets.
 
 ## Swing/twist cones from the prepared rig (CLI)
 

@@ -56,9 +56,9 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
     the same widened bounds and outside-only penalty in both stages; None keeps hard limits.
     For controlled geometry ablations, matrix_trust=True uses the same chordal warm-pose
     trust for every active rotation regardless of the selected limit parameterization.
-    `adaptive_evidence` (off by default) substitutes fixed-segment direction and short
-    bracketed temporal evidence during refinement, not during the legacy initialization.
-    It does not infer visibility or alter the output rig. See v2r.adaptive_evidence.
+    `adaptive_evidence` (off by default) abstains on all-view low-support positions in
+    the warm fit and refinement. Refinement can also use rigid directions and short
+    bracketed evidence. These heuristics do not infer visibility or alter the output rig.
 
     robust_pos / robust_rot (0 = off, the original quadratic penalties): Charbonnier scale of
     the world keypoint acceleration (body-size units, 30Hz reference) and of the local rotation
@@ -105,15 +105,23 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             raise ValueError("Unsupported stationary entries must have zero weight")
     if not isinstance(adaptive_evidence, (bool, np.bool_)):
         raise ValueError("adaptive_evidence must be boolean")
-    evidence = None
+    sk = Skeleton(rig, device=device)
+    evidence = occlusion = None
+    raw_uv = uv  # report residuals against original readings, not against masked dummies
     if adaptive_evidence:
         from v2r.adaptive_evidence import AdaptiveEvidence
+        from v2r.occlusion import OcclusionFallback
+        occlusion = OcclusionFallback(sk, studio, uv, weights, fps)
+        uv, weights, X3, depth = occlusion.inputs(uv, weights, X3, depth)
+        if not weights.any():
+            raise ValueError('Adaptive solve has no supported keypoint in any view of the clip')
         evidence = AdaptiveEvidence(rig, studio, uv, weights, X3, fps, device)
+    masked = occlusion is not None and occlusion.has_missing
+    gap = occlusion is not None and occlusion.has_gap
     if initial is None:
         initial = legacy_fit(rig, studio, uv, weights, X3, depth=depth if depth_mode=="numeric" else None,
                              iters=warm_iters, device=device, verbose=verbose, fps=fps, front_vertical=front_vertical,
-                             soft_limits=soft_limits)
-    sk = Skeleton(rig, device=device)
+                             soft_limits=soft_limits, occlusion=occlusion)
     cams = Cams(studio, device=device)
     td = lambda x: torch.tensor(np.asarray(x), dtype=torch.float32, device=device)
     G0, E0 = np.asarray(initial["G"]), np.asarray(initial["eul"])
@@ -131,7 +139,8 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
     E0_t = td(E0)
     if want_R and R0_local is None:
         R0_local = euler_xyz_t(E0_t)
-    pe = torch.nn.Parameter(domain.encode(E0_t, R0_local, cone_outside_margin=.03))
+    start = domain.encode(E0_t, R0_local, cone_outside_margin=.03)
+    pe = torch.nn.Parameter(occlusion.seed(start, domain) if gap else start)
     t_uv, t_w = td(uv), td(weights)
     # Absolute weights preserve low confidence as weak evidence; don't normalise each view
     # to unit weight, which would make a completely occluded view as strong as the visible one.
@@ -144,6 +153,9 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
         w3 = w3 * evidence.tri_mix
     anchor_idx = torch.tensor(np.maximum(stationary_starts,0),dtype=torch.long,device=device) if stationary_starts is not None else None
     anchor_w = td(stationary_segment_weights) if stationary_segment_weights is not None else None
+    if masked and anchor_idx is not None and anchor_w is not None:
+        ok = torch.as_tensor(~occlusion.missing, device=device)[:, None].expand_as(anchor_w)
+        anchor_w = anchor_w * (ok & ok.gather(0, anchor_idx))
     t_X = td(X3)
     dep = td(depth) if depth is not None else None
     order_data=None
@@ -152,7 +164,7 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
         order_data=order_targets(rig,depth,weights,fps,**(order_config or {}))
         order_t={k:(torch.tensor(v,dtype=torch.long,device=device) if k=="pairs" else td(v))
                  for k,v in order_data.items() if k in ("pairs","sign","margin","gate")}
-    scale_px = float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1)))
+    scale_px = occlusion.scale_px if masked else float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1)))
     scale_px = max(scale_px, 1.)
     dt_scale2 = (fps / 30.) ** 2
     from v2r.solve import view_axis_weights
@@ -193,10 +205,16 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             terms = evidence.extra_terms(pred, kp, scale_px, norm, sk.size)
             total = total + sum(terms.values())
             info.update(terms)
+        local = euler_xyz_t(E) if R_local is None else R_local
+        if gap:
+            fallback = occlusion.local_terms(local)
+            total = total + sum(fallback.values())
+            info.update(fallback)
         if T > 2:
             a = (kp[2:] - 2*kp[1:-1] + kp[:-2]) / sk.size * dt_scale2
-            world_acc = robust_square(a.square().sum(-1), robust_pos).mean() * position_strength
-            local_acc = rotation_acceleration_loss(euler_xyz_t(E) if R_local is None else R_local, fps, robust_rot) * local_strength
+            acc2 = robust_square(a.square().sum(-1), robust_pos)
+            world_acc = (acc2 * occlusion.acc_valid if masked else acc2).mean() * position_strength
+            local_acc = rotation_acceleration_loss(local, fps, robust_rot) * local_strength
             root_acc = rotation_acceleration_loss(R, fps) * root_strength
             centre_acc = (tr[2:] - 2*tr[1:-1] + tr[:-2]) / sk.size * dt_scale2
             centre_acc = centre_acc.square().sum(-1).mean() * position_strength
@@ -212,8 +230,9 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             total=total+anchor_loss
             info["image_stationary_segment"]=anchor_loss
         if dep is not None and depth_mode=="numeric":
-            dz = (z-z.mean(-1,keepdim=True))/sk.size
-            depth_loss = (depth_w*(dz-dep).square()).mean() * depth_strength / norm
+            dz = (occlusion.depth_residual(z, dep, sk.size) if masked else
+                  (z-z.mean(-1,keepdim=True))/sk.size - dep)
+            depth_loss = (depth_w*dz.square()).mean() * depth_strength / norm
             total = total + depth_loss
             info["depth"] = depth_loss
         if order_data is not None:
@@ -239,15 +258,22 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
             total = total + lim_loss
             info["limits"] = lim_loss
         # Weak warm-pose trust for underdetermined twists; avoid Euler branch seams for cones.
+        # A guessed warm rotation is not an anchor when the entire moved set is missing.
         if matrix_trust:
-            local = euler_xyz_t(E) if R_local is None else R_local
-            trust = (local - R0_local).square().sum((-1, -2)).mean() * (.0003 / 6)
+            # Keep the original independent trust term on the comparison path.
+            reference_local = local if gap or R_local is not None else euler_xyz_t(E)
+            delta = (reference_local - R0_local).square().sum((-1, -2))
+            trust = (delta.masked_fill(occlusion.gap, 0.) if gap else delta).mean() * (.0003 / 6)
         elif R_local is None:
-            trust = (E-E0_t).square().mean() * .0003
+            delta = (E-E0_t).square()
+            trust = (delta.masked_fill(occlusion.gap[..., None], 0.) if gap else delta).mean() * .0003
         else:
-            plain = (E[:, domain.plain] - E0_t[:, domain.plain]).square().sum((-1, -2))
-            cone = (R_local[:, domain.cone] - R0_local[:, domain.cone]).square().sum((-1, -2, -3)) * .5
-            trust = (plain + cone).mean() * (.0003 / (3 * sk.A))
+            plain = (E[:, domain.plain] - E0_t[:, domain.plain]).square()
+            cone = (R_local[:, domain.cone] - R0_local[:, domain.cone]).square()
+            if gap:
+                plain = plain.masked_fill(occlusion.gap[:, domain.plain, None], 0.)
+                cone = cone.masked_fill(occlusion.gap[:, domain.cone, None, None], 0.)
+            trust = (plain.sum((-1,-2)) + cone.sum((-1,-2,-3)) * .5).mean() * (.0003 / (3 * sk.A))
         total = total + trust
         return total, info
 
@@ -278,7 +304,7 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
         loss,info=objective()
     G,E,world,kp,pred=[a.detach().cpu().numpy() for a in (G,E,world,kp,pred)]
     result = {"G":G,"eul":E,"world":world,"kp":kp,"proj":pred,
-            "rep_px":np.linalg.norm(pred-uv,axis=-1),"skeleton":sk,
+            "rep_px":np.linalg.norm(pred-raw_uv,axis=-1),"skeleton":sk,
             "solver_info":{"mode":"temporal-v1-experimental","fps":float(fps),
                            "warm_iters":warm_iters,"refine_iters":iters,
                            "position_strength":position_strength,"local_strength":local_strength,
@@ -293,6 +319,8 @@ def fit_temporal(rig, studio, uv, weights, X3, fps, depth=None, iters=850,
                            "soft_limits": domain.soft["opts"] if domain.soft is not None else None,
                            "order_gated_fraction":float(np.mean(order_data['gate']>0)) if order_data is not None and order_data['gate'].size else 0.}}
     result['solver_info']['adaptive_evidence'] = evidence.summary if evidence is not None else {'enabled': False}
+    if occlusion is not None:
+        result['solver_info']['occlusion_fallback'] = occlusion.summary
     if R_local is not None:
         result["local_rot"] = R_local.cpu().numpy()
     return result

@@ -125,7 +125,15 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
     if depth is not None:
         # the reader's depth is relative to the mean of all its keypoints: re-centre on the kept ones
         dep_a = np.asarray(depth, float)[:, :, p]
-        dep_a = dep_a - dep_a.mean(-1, keepdims=True)
+        center = dep_a.mean(-1, keepdims=True)
+        if adaptive_evidence:
+            # On frames with a missing primary point stage A re-centres both sides
+            # on supported points. Don't contaminate those targets with a hidden
+            # depth (or lose precision subtracting a large common offset first).
+            from v2r.occlusion import usable_views
+            supported = usable_views(studio, uv[:, :, p], weights[:, :, p]).any(1)
+            center = np.where(supported.all(1)[:, None, None], center, 0.)
+        dep_a = dep_a - center
     uv_a, w_a, X_a = uv[:, :, p], weights[:, :, p], X3[:, p]
     if mode == "legacy":
         from v2r.solve import fit
@@ -186,17 +194,25 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
     # ------------------------------------------------------------------ stage B: secondary bones only
     E_fixed = td(E)
     sidx = torch.tensor(sec_pos, dtype=torch.long, device=device)
-    with torch.no_grad():
-        pe = torch.nn.Parameter(domain.encode(td(np.zeros((T, len(sec_pos), 3))), margin=.05))
     ks = torch.tensor(np.flatnonzero(ksec), dtype=torch.long, device=device)
+    raw_uv = uv
+    evidence = occlusion = None
+    if adaptive_evidence:
+        from v2r.adaptive_evidence import AdaptiveEvidence
+        from v2r.occlusion import OcclusionFallback
+        occlusion = OcclusionFallback(sk, studio, uv, weights, fps, columns=sec_pos)
+        uv, weights, X3, depth = occlusion.inputs(uv, weights, X3, depth)
+        evidence = AdaptiveEvidence(rig, studio, uv, weights, X3, fps, device, destinations=np.flatnonzero(ksec))
+    masked = occlusion is not None and occlusion.has_missing
+    gap = occlusion is not None and occlusion.has_gap
+    with torch.no_grad():
+        start = domain.encode(td(np.zeros((T, len(sec_pos), 3))), margin=.05)
+        pe = torch.nn.Parameter(occlusion.seed(start, domain) if gap else start)
+    acc_valid = occlusion.acc_valid[:, ks] if masked else None
     w_s = weights[:, :, ksec]
     t_uv, t_w = td(uv[:, :, ksec]), td(w_s)
     norm = max(float(np.mean(w_s)), .05)
     w3 = t_w.min(1).values
-    evidence = None
-    if adaptive_evidence:
-        from v2r.adaptive_evidence import AdaptiveEvidence
-        evidence = AdaptiveEvidence(rig, studio, uv, weights, X3, fps, device, destinations=np.flatnonzero(ksec))
     active_evidence = evidence is not None and evidence.active
     image_w = t_w * evidence.pos_mix[:,:,ks] if active_evidence else t_w
     depth_w = t_w * evidence.depth_mix[:,None,ks] if active_evidence else t_w
@@ -204,7 +220,7 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
         w3 = w3 * evidence.tri_mix[:,ks]
     t_X = td(X3[:, ksec])
     dep = td(depth) if depth is not None else None
-    scale_px = max(float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1))), 1.)
+    scale_px = occlusion.scale_px if masked else max(float(np.median(np.ptp(uv.reshape(-1, uv.shape[2], 2), axis=1).max(-1))), 1.)
     dt2 = (fps / 30.) ** 2
 
     def forward():
@@ -228,21 +244,29 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
             extra = evidence.extra_terms(pred, kp, scale_px, norm, sk.size, len(ks))
             total = total + sum(extra.values())
             terms.update(extra)
+        local = euler_xyz_t(Es) if Rs is None else Rs
+        if gap:
+            fallback = occlusion.local_terms(local)
+            total = total + sum(fallback.values())
+            terms.update(fallback)
         if T > 2:
             acc = (kp[2:, ks] - 2 * kp[1:-1, ks] + kp[:-2, ks]) / sk.size * dt2
-            world_acc = robust_square(acc.square().sum(-1), robust_pos).mean() * position_strength
-            local_acc = rotation_acceleration_loss(euler_xyz_t(Es) if Rs is None else Rs, fps, robust_rot) * local_strength
+            acc2 = robust_square(acc.square().sum(-1), robust_pos)
+            world_acc = (acc2 * acc_valid if masked else acc2).mean() * position_strength
+            local_acc = rotation_acceleration_loss(local, fps, robust_rot) * local_strength
             total = total + world_acc + local_acc
             terms.update(world_acc=world_acc, local_acc=local_acc)
         if dep is not None and depth_strength > 0:
-            dz = (z - z.mean(-1, keepdim=True)) / sk.size
-            d = (depth_w * (dz[:, :, ks] - dep[:, :, ks]).square()).mean() * depth_strength / norm
+            dz = (occlusion.depth_residual(z, dep, sk.size) if masked else
+                  (z - z.mean(-1, keepdim=True)) / sk.size - dep)
+            d = (depth_w * dz[:, :, ks].square()).mean() * depth_strength / norm
             total = total + d
             terms["depth"] = d
         if domain.soft is not None:
             terms["limits"] = domain.penalty(Es, limits_pose)
             total = total + terms["limits"]
-        total = total + 1e-3 * pe.square().mean()
+        mid_cost = pe.square()
+        total = total + 1e-3 * (mid_cost.masked_fill(occlusion.gap[..., None], 0.) if gap else mid_cost).mean()
         return total, terms
 
     opt = torch.optim.Adam([pe], lr=.03)
@@ -280,7 +304,7 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
     wdiff = float(np.abs(world[:, lay["primary"]] - a["world"][:, lay["primary"]]).max())
     if eul_diff != 0.0:
         raise RuntimeError(f"layered solve changed a primary rotation by {eul_diff}")
-    rep_px = np.linalg.norm(pred - uv, axis=-1)
+    rep_px = np.linalg.norm(pred - raw_uv, axis=-1)
     info.update(stage_b={"iters": secondary_iters, "objective": float(loss),
                          "adaptive_evidence": evidence.summary if evidence is not None else {'enabled': False},
                          "terms": {k: float(v) for k, v in terms.items()},
@@ -291,6 +315,8 @@ def solve_layered(rig, studio, uv, weights, X3, fps, depth=None, mode="legacy", 
                            "primary_p90": float(np.percentile(rep_px[:, :, ~ksec], 90)),
                            "secondary_median": float(np.median(rep_px[:, :, ksec])),
                            "secondary_p90": float(np.percentile(rep_px[:, :, ksec], 90))})
+    if occlusion is not None:
+        info['stage_b']['occlusion_fallback'] = occlusion.summary
     if verbose:
         print(f"[v2r] layered: primary bones unchanged by stage B (world max change {wdiff:.2e}); reprojection "
               f"primary median {info['reproj_px']['primary_median']:.2f}px, secondary median "

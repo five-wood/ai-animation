@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from v2r.geom import Cams
+from v2r.occlusion import LOW_SUPPORT
 
 
 def _ramp(x, lo, hi):
@@ -129,8 +130,8 @@ def _evidence(rig, studio, uv, weights, X, fps, segments):
     endpoint_w = weights[:, :, d] * in_view[:, :, d]
     # A weak *parent* alone is not evidence against a confidently observed child.
     # Conversely two endpoints seen in different views do not establish a 2D direction.
-    single = (endpoint_w.min(1) < .12) & (pair_w.max(1) >= .30)
-    missing = endpoint_w.max(1) < .12
+    single = (endpoint_w.min(1) < LOW_SUPPORT) & (pair_w.max(1) >= .30)
+    missing = endpoint_w.max(1) < LOW_SUPPORT
     # High detector confidence does not guarantee metric depth (bad baseline,
     # negative depth or inconsistent rays). Abstain on derived 3D even when we
     # cannot identify which image is wrong. Distinguish from occlusion in stats.
