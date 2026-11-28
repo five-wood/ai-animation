@@ -26,7 +26,9 @@ rig = extract_rig(arm, meshes, facing=opt.get("facing", "-Y"),
                   limits_override=opt.get("limits"),
                   limits_mode=opt.get("limits_mode", "anatomical"),
                   fist_points=bool(opt.get("fist_points")),
-                  offaxis_points=bool(opt.get("offaxis_points")))
+                  offaxis_points=bool(opt.get("offaxis_points")),
+                  biped=bool(opt.get("biped")), drop_keypoints=opt.get("drop_keypoints"),
+                  hinge_deg=float(opt.get("hinge_deg", 1.0)))
 rig["model"] = os.path.abspath(model)
 rig["up"] = opt.get("up", "+Z")
 studio = make_studio(rig, panel_w=opt.get("panel_w", 640), panel_h=opt.get("panel_h", 720),

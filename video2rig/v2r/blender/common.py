@@ -909,14 +909,28 @@ def _extra_keypoints(kps, bones, index, meshes, W, size, center, lateral, fwd, f
     return [k for n, k in enumerate(kps) if n not in drop] + new
 
 
+# 3ds Max Biped leg joints (hip, knee, ankle, ball of the foot): short on a chibi body, but they are the joints an
+# animator keys, so with biped=True they are neither merged into a neighbour keypoint nor folded into the parent.
+BIPED_LEG_KP = r"^Bip\d+ (L|R) (Thigh|Calf|Foot|Toe0)$"
+BIPED_LEG_ACTIVE = r"^Bip\d+ (L|R) (Thigh|Calf|Foot)$"
+# Biped elbows and knees are hinges: the forearm / calf only bend about one axis (3ds Max Biped behaviour)
+BIPED_HINGE = r"^Bip\d+ (L|R) (Forearm|Calf)$"
+
+
 def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.015,
                 limits_override=None, min_seg_frac=0.06, keep_bones=None, limits_mode="anatomical",
-                fist_points=False, offaxis_points=False):
+                fist_points=False, offaxis_points=False, biped=False, drop_keypoints=None, hinge_deg=1.0):
     """limits_mode: "anatomical" = per joint type ranges (anatomical_limits), "generic" = the
     old fixed +-75/30/50 (limbs) and +-35/20/30 (midline) Euler boxes.  --limits overrides both.
-    fist_points / offaxis_points: see _extra_keypoints (off by default: the rig is unchanged)."""
+    fist_points / offaxis_points: see _extra_keypoints (off by default: the rig is unchanged).
+    biped: 3ds Max Biped rig plan: hip / knee / ankle / ball-of-foot keypoints are kept (only exact duplicates
+    merge), thigh / calf / foot stay free bones, and Biped elbows and knees become hinges (the two non-bending
+    Euler channels limited to +-hinge_deg).  drop_keypoints: regex of keypoint names never used (points the
+    reader cannot find, e.g. a bone hidden inside the body, or helper-bone tails placed off the limb)."""
     if limits_mode not in ("anatomical", "generic"):
         raise ValueError(f"unknown limits_mode {limits_mode!r}")
+    protect = re.compile(BIPED_LEG_KP) if biped else None
+    dropk = re.compile(drop_keypoints) if drop_keypoints else None
     W = mat_np(arm.matrix_world)
     bones = topo_bones(arm)
     index = {b.name: i for i, b in enumerate(bones)}
@@ -951,14 +965,26 @@ def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.
         if b.name in deform and not has_deform_desc[b.name]:
             kps.append({"name": b.name + ".tip", "bone": index[b.name], "type": "tail",
                         "rest_world": to_world(b.tail_local).tolist()})
+    if dropk:
+        gone = [k["name"] for k in kps if dropk.search(k["name"])]
+        kps = [k for k in kps if not dropk.search(k["name"])]
+        if gone:
+            print(f"[v2r] drop-keypoints: {', '.join(gone)}")
     # merge coincident keypoints and "fold the fingers into the hand": a keypoint closer than
-    # min_seg_frac * size to an already kept keypoint is dropped (keep first in topological order)
+    # min_seg_frac * size to an already kept keypoint is dropped (keep first in topological order).
+    # Protected (Biped leg) keypoints are always kept unless they coincide (merge_frac) with a kept one,
+    # and nothing is merged into them by the coarse rule.
+    is_prot = lambda k: bool(protect and k["type"] == "head" and protect.search(k["name"]))
     kept = []
     for k in kps:
         p = np.array(k["rest_world"])
-        if any(np.linalg.norm(p - np.array(q["rest_world"])) < max(merge_frac, min_seg_frac) * size for q in kept):
+        prot = is_prot(k)
+        if any(np.linalg.norm(p - np.array(q["rest_world"])) <
+               (merge_frac if (prot or is_prot(q)) else max(merge_frac, min_seg_frac)) * size for q in kept):
             continue
         kept.append(k)
+    if protect:
+        print(f"[v2r] biped: leg keypoints kept: {', '.join(k['name'] for k in kept if is_prot(k))}")
     kps = kept
     # "cut off whatever sticks out of the body": a tip keypoint is placed at the bone tail, or
     # just inside the surface if the (often guessed) tail of an imported leaf bone pokes out.
@@ -995,6 +1021,8 @@ def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.
     if fist_points or offaxis_points:
         kps = _extra_keypoints(kps, bones, index, meshes, W, size, center, lateral, fwd,
                                fist_points=fist_points, offaxis_points=offaxis_points)
+    if dropk:
+        kps = [k for k in kps if not dropk.search(k["name"])]
     # side / mirror
     c = np.array(center)
     for k in kps:
@@ -1047,6 +1075,9 @@ def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.
     if keep_bones:
         kb = re.compile(keep_bones)
         force_active = {i for i, b in enumerate(brec) if kb.search(b["name"])}
+    if biped:
+        bl = re.compile(BIPED_LEG_ACTIVE)
+        force_active |= {i for i, b in enumerate(brec) if bl.search(b["name"])}
     moved = [set() for _ in brec]
     for ki, k in enumerate(kps):
         bi = k["bone"]
@@ -1102,6 +1133,28 @@ def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.
             if brec[bi]["limits_source"] != "override":
                 brec[bi]["limits"] = lim
                 brec[bi]["limits_source"] = "anatomical"
+    if biped:
+        hx = re.compile(BIPED_HINGE)
+        for b in brec:
+            m = re.search(r"flex=([XYZ])", b.get("limits_note", ""))
+            if not (b["active"] and hx.search(b["name"]) and m and b["limits_source"] != "override"):
+                continue
+            k_fl = "XYZ".index(m.group(1))
+            mt = re.search(r"twist=([XYZ])", b["limits_note"])
+            removed_twist = b["limits"]["XYZ".index(mt.group(1))] if mt else None
+            b["limits"] = [list(l) if k == k_fl else [-float(hinge_deg), float(hinge_deg)]
+                           for k, l in enumerate(b["limits"])]
+            b["limits_note"] += f"; biped hinge (only {m.group(1)} bends, others +-{hinge_deg:g})"
+            b["hinge"] = m.group(1)
+            # the twist the hinge gives up moves to the next joint (Biped: the hand carries forearm pronation)
+            i_b = brec.index(b)
+            for c in brec:
+                mc = re.search(r"twist=([XYZ])", c.get("limits_note", ""))
+                if c["active"] and c["parent"] == i_b and mc and removed_twist and c["limits_source"] != "override":
+                    k = "XYZ".index(mc.group(1))
+                    c["limits"][k] = [round(c["limits"][k][0] + min(removed_twist[0], 0), 1),
+                                      round(c["limits"][k][1] + max(removed_twist[1], 0), 1)]
+                    c["limits_note"] += f"; +{b['name']} twist (biped hinge above)"
     # skeleton edges between keypoints (for drawing): keypoint -> nearest keypoint ancestor
     kp_of_bone_head = {k["bone"]: i for i, k in enumerate(kps) if k["type"] == "head"}
     edges = []
@@ -1122,6 +1175,7 @@ def extract_rig(arm, meshes, facing="-Y", exclude=DEFAULT_EXCLUDE, merge_frac=0.
         "ground_z": float(lo[2]), "bbox": [lo.tolist(), hi.tolist()], "facing": facing,
         "forward": fwd.tolist(), "lateral": lateral.tolist(), "warnings": warn,
         "n_active": int(sum(b["active"] for b in brec)), "limits_mode": limits_mode,
+        "biped": bool(biped), "drop_keypoints": drop_keypoints,
     }
 
 

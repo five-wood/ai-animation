@@ -57,6 +57,10 @@ def cmd_prepare(a):
            "visual_profile": a.visual_profile, "geometry_from": a.geometry_from,
            "limits_mode": "generic" if a.generic_limits else "anatomical",
            "fist_points": a.fist_points, "offaxis_points": a.offaxis_points, "drop_props": a.drop_props}
+    if a.biped:  # only written when used: older projects keep identical prepare_opts.json
+        opt.update(biped=True, hinge_deg=a.hinge_deg)
+    if a.drop_keypoints:
+        opt["drop_keypoints"] = a.drop_keypoints
     if a.limits:
         opt["limits"] = json.load(open(a.limits))
     os.makedirs(a.project, exist_ok=True)
@@ -196,6 +200,13 @@ def main(argv=None):
     s.add_argument("--min-seg", type=float, default=0.06,
                    help="bones shorter than this fraction of the body size are folded into their parent")
     s.add_argument("--keep-bones", default=None, help="regex of bones never folded")
+    s.add_argument("--biped", action="store_true",
+                   help="3ds Max Biped plan: keep hip/knee/ankle/ball-of-foot keypoints and free thigh/calf/foot "
+                        "bones even on short legs; Biped elbows and knees bend about one axis only")
+    s.add_argument("--hinge-deg", type=float, default=1.0,
+                   help="with --biped: range of the two non-bending axes of a hinge joint (degrees)")
+    s.add_argument("--drop-keypoints", default=None,
+                   help="regex of keypoint names never used (unreadable / off-limb points), e.g. '^Bone004'")
     s.add_argument("--panel-w", type=int, default=640)
     s.add_argument("--panel-h", type=int, default=720)
     s.set_defaults(fn=cmd_prepare)
