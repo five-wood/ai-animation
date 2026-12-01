@@ -5,6 +5,8 @@
   python -m v2r.cli train    <project> [--epochs 40]
   python -m v2r.cli exam     <project> [--frames 150] [--seed 7]
   python -m v2r.cli animate  <project> <video.mp4> [--name clip] [--split auto|half] [--swap]
+  python -m v2r.cli physics  <project> <result> --profile <contact.json> --name <new-result> [--export]
+  python -m v2r.cli scan-surfaces <animated.blend|fbx> --out <new-diagnostics-dir>
   python -m v2r.cli retime   <project> <result> [--fps 30] [--keys detect|artist|auto|none] [--lock 11,35]
 """
 import os
@@ -159,6 +161,26 @@ def cmd_contact(a):
                    fade_seconds=a.fade, reference_seconds=a.reference)
 
 
+def cmd_physics(a):
+    try:
+        from v2r.mujoco_refine import refine_project
+        dst, report = refine_project(a.project, a.source, a.name, a.profile, export=a.export)
+    except ModuleNotFoundError as exc:
+        if exc.name not in {'mujoco', 'numpy', 'scipy'}:
+            raise
+        raise SystemExit('physics requires optional packages: python -m pip install -r '
+                         + os.path.join(ROOT, 'requirements-mujoco.txt')) from exc
+    print(f"[v2r] MuJoCo experimental preview: {dst}; {report['edited_window_frames']}/{report['frames']} "
+          f"frames in annotated windows; FBX export: {a.export}")
+    if report['review_flags']:
+        print('[v2r] review before use: ' + ', '.join(report['review_flags']))
+
+
+def cmd_scan_surfaces(a):
+    from v2r.scan_command import run
+    run(a.asset, a.out, blender=a.blender or BLENDER, candidate_limit=a.candidate_limit)
+
+
 def cmd_retime(a):
     from v2r.retime import retime
     extra = [int(x) for x in a.lock.split(",") if x.strip()] if a.lock else []
@@ -273,6 +295,19 @@ def main(argv=None):
     s.add_argument("--fade", type=float, default=.5)
     s.add_argument("--reference", type=float, default=4.0)
     s.set_defaults(fn=cmd_contact)
+    s = sub.add_parser('scan-surfaces', help='read-only anatomy-blind scan of actual deformed meshes in an animated file')
+    s.add_argument('asset', help='single animated FBX or native Blender scene')
+    s.add_argument('--out', required=True, help='new directory for evidence; existing paths are refused')
+    s.add_argument('--blender', help='path to Blender (otherwise V2R_BLENDER)')
+    s.add_argument('--candidate-limit', type=int, default=1_200_000, help='per-sample geometry budget; overflow fails rather than truncating')
+    s.set_defaults(fn=cmd_scan_surfaces)
+    s = sub.add_parser('physics', help='experimental, offline MuJoCo contact refinement of an existing solve')
+    s.add_argument('project')
+    s.add_argument('source', help='existing source result name under project/out')
+    s.add_argument('--profile', required=True, help='JSON with explicit SI scale, ground, foot proxies and plant spans')
+    s.add_argument('--name', required=True, help='new sibling result; never overwrite a source or previous output')
+    s.add_argument('--export', action='store_true', help='also invoke existing Blender exporter (default: motion and diagnostics only)')
+    s.set_defaults(fn=cmd_physics)
     s = sub.add_parser("stabilize")
     s.add_argument("project")
     s.add_argument("source", help="existing animation result name")

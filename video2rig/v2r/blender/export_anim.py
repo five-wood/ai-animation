@@ -48,9 +48,19 @@ for o in [arm] + meshes:
     o.select_set(True)
 bpy.context.view_layer.objects.active = arm
 fbx = os.path.join(outdir, f"{name}.fbx")
-bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, bake_anim=True, bake_anim_use_all_actions=False,
-                         bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True,
-                         bake_anim_simplify_factor=0.0, add_leaf_bones=False, path_mode="COPY", embed_textures=True)
+from contextlib import nullcontext
+fbx_writer = nullcontext()
+if opt.get('check_physics_fbx'):
+    # The ordinary 4.0.2 FBX writer can lose rotations near gimbal lock on
+    # this rig. Reuse the scoped rest-pose/float64 writer, only in this preview.
+    from export_unity import source_rest_fbx_patch
+    fbx_writer = source_rest_fbx_patch()
+    sc.frame_set(1)
+    bpy.context.view_layer.update()
+with fbx_writer:
+    bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, bake_anim=True, bake_anim_use_all_actions=False,
+                             bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True,
+                             bake_anim_simplify_factor=0.0, add_leaf_bones=False, path_mode="COPY", embed_textures=True)
 try:
     bpy.ops.export_scene.gltf(filepath=os.path.join(outdir, f"{name}.glb"), use_selection=True,
                               export_animations=True, export_force_sampling=True, export_frame_range=True)

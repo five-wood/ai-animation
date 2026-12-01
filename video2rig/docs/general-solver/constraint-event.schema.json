@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:video2rig:design:constraint-event:1",
+  "title": "ConstraintEvent / 设计契约 v0.1，非现有 CLI 配置",
+  "description": "One proposal or finding, before editing. Entity IDs are local to the fingerprinted inputs. Cross-field inequalities, hashes resolved to assets and barycentric sums are semantic checks in the design document.",
+  "type": "object", "additionalProperties": false,
+  "required": ["version", "id", "inputs", "source_span", "subject", "target", "relation", "action", "evidence", "reason"],
+  "properties": {
+    "version": {"const": "v2r.constraint-event/1"},
+    "id": {"type": "string", "minLength": 1},
+    "inputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["asset", "clip_evidence", "baseline", "policy"],
+      "properties": {"asset": {"$ref": "#/$defs/hash"}, "clip_evidence": {"$ref": "#/$defs/hash"}, "baseline": {"$ref": "#/$defs/hash"}, "policy": {"$ref": "#/$defs/hash"}}
+    },
+    "source_span": {"$ref": "#/$defs/span"},
+    "subject": {"$ref": "#/$defs/patch"},
+    "target": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["patch"], "properties": {"patch": {"$ref": "#/$defs/patch"}}},
+        {"type": "object", "additionalProperties": false, "required": ["environment_surface_id"], "properties": {"environment_surface_id": {"$ref": "#/$defs/index"}}}
+      ]
+    },
+    "relation": {"enum": ["penetration", "touch", "plant", "pivot", "roll", "glide", "swing", "unknown"]},
+    "action": {"enum": ["solve", "diagnose_only", "abstain"]},
+    "evidence": {"type": "array", "minItems": 1, "items": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "group", "ref"],
+      "properties": {"kind": {"enum": ["rig_fact", "scene_fact", "dcc_surface", "image", "kinematic_prior", "scene_prior", "user_override", "missing"]}, "group": {"type": "string", "minLength": 1}, "ref": {"type": "string", "minLength": 1}}
+    }},
+    "alternatives": {"type": "array", "uniqueItems": true, "items": {"enum": ["penetration", "touch", "plant", "pivot", "roll", "glide", "swing", "unknown"]}},
+    "reason": {"type": "string", "minLength": 1},
+    "anchor": {"type": "object", "additionalProperties": false, "required": ["source_face", "barycentric", "target_local_xyz", "target_units"], "properties": {
+      "source_face": {"$ref": "#/$defs/index"},
+      "barycentric": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+      "target_local_xyz": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+      "target_units": {"enum": ["m", "normalized_asset_size"]}
+    }}
+  },
+  "allOf": [
+    {"if": {"properties": {"relation": {"const": "unknown"}}}, "then": {"properties": {"action": {"const": "abstain"}}}},
+    {"if": {"properties": {"relation": {"enum": ["roll", "glide", "swing"]}}}, "then": {"properties": {"action": {"enum": ["diagnose_only", "abstain"]}}, "not": {"required": ["anchor"]}}},
+    {"if": {"properties": {"relation": {"enum": ["plant", "pivot"]}, "action": {"const": "solve"}}}, "then": {"required": ["anchor"]}},
+    {"if": {"required": ["anchor"]}, "then": {"properties": {"relation": {"enum": ["plant", "pivot"]}, "action": {"const": "solve"}}}},
+    {"if": {"properties": {"action": {"const": "solve"}}}, "then": {"properties": {"evidence": {"contains": {"properties": {"kind": {"enum": ["dcc_surface", "image", "user_override"]}}}}}}}
+  ],
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "index": {"type": "integer", "minimum": 0},
+    "span": {"type": "array", "prefixItems": [{"$ref": "#/$defs/index"}, {"$ref": "#/$defs/index"}], "minItems": 2, "maxItems": 2},
+    "patch": {"type": "object", "additionalProperties": false, "required": ["mesh_id", "patch_id"], "properties": {"mesh_id": {"$ref": "#/$defs/index"}, "patch_id": {"$ref": "#/$defs/index"}}}
+  }
+}

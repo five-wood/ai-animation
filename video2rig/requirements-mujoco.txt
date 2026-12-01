@@ -1,0 +1,4 @@
+# Optional headless CPU physics command only; not needed by prepare/train/animate.
+mujoco==3.3.7
+numpy>=1.26,<3
+scipy>=1.14,<2

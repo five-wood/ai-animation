@@ -1,0 +1,34 @@
+{
+  "schema": "v2r.real-mujoco-ab/1",
+  "id": "lizard",
+  "title": "Lizard / left hind hold",
+  "frames": 121,
+  "fps": 24.0,
+  "inputs": {
+    "rig": ["work/analyze/left_hind/rig.json", "7cc1ae8530a7851dfecc7ecec49cb44a9ae5e453bdda20da08e64912596a37a2"],
+    "studio": ["work/analyze/left_hind/studio.json", "fa931724b965dce5997e8f346655d4b3f3b0365281fc957cd833f57b372cb28e"],
+    "motion": ["work/analyze/left_hind/temporal/motion.npz", "b78bcaebce9518e99492a9215d758490f22580381090dc259b33d13c6e9bcce2"],
+    "reading": ["work/analyze/left_hind/temporal/reading.npz", "b968485accc4e226aee7bd9cb2fbffecf1cedebcfa21807f5d62728cb480cb36"],
+    "evidence": ["work/analyze/left_hind/修复对照.md", "594bf13ddfa094ffcea313c8bcc98755e15983aa5ae1e4c2fc395bf10fb37ae5"]
+  },
+  "preview_template": ["work/srv/xiyi2_temporal_web.glb", "e49af37ecbdb7595fa9d3e925bb8f018ed7539d61998ba2594244dd20a396773"],
+  "dual_view_conf_min": 0.5,
+  "focus_event": 0,
+  "assumptions": {
+    "scale": "1 m per rig WORLD unit is an experiment convention; no physical scale measurement. The rig's longest rest bounding-box extent is 2.613336 world units.",
+    "ground": "Z up, static horizontal plane. rig.ground_z == studio.ground_z == min rest mesh vertex Z (rig.bbox[0][2]); the preparation studio also uses this plane. Not reconstructed from floor pixels in the target footage.",
+    "radii": "Four explicitly named near-sole rig tails, not the ankle joint heads. Each sphere radius is rounded to 1 mm from (rest_world.z - ground_z) * scale. This assumes tangency in the reference stance; these are not measured pads, sole geometry or mesh collisions.",
+    "mass": "10 kg nominal TOTAL proxy mass; not measured or inferred from footage. Segment inertias and reactions from the proxy are model-dependent, not a force-plate reading.",
+    "friction": "Friction coefficient 0.8 is an unmeasured experiment prior, not an identified contact material.",
+    "contact": "A previously published local-texture hold in BOTH views of the left hind foot (source 89..120 inclusive; 3.708..5.000 s) motivates exactly one tentative plant at the toe proxy. A stationary projection could be occlusion/background, not a measured support or floor contact. Wrist and right foot proxies are monitored, not annotated. Unlabelled = no plant constraint; NOT airborne.",
+    "reading": "The same calibrated post-swap panel-local uv and heuristic conf_fit supplied to refinement are used for evaluation. Confidence is not visibility/accuracy ground truth. High-confidence set and denominator fixed from inputs only; no substitution of raw conf at low-weight points."
+  },
+  "config": {
+    "meters_per_unit": 1.0,
+    "ground_z_m": 0.0019435883732512593,
+    "total_mass_kg": 10.0,
+    "friction": 0.8,
+    "feet": {"ankle.L.tip": 0.037, "ankle.R.tip": 0.037, "wrist.L.tip": 0.035, "wrist.R.tip": 0.035},
+    "contacts": [{"point": "ankle.L.tip", "start": 89, "end": 120, "state": "plant"}]
+  }
+}

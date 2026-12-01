@@ -32,6 +32,8 @@ Videos/
 videos_in/
 
 # --- Generated experiment outputs ---
+work/.venv-mujoco/
+work/general_scan_pilot/
 work/frames/
 work/srv/
 work/dl/

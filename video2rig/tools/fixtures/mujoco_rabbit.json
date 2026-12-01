@@ -1,0 +1,46 @@
+{
+  "schema": "v2r.real-mujoco-ab/1",
+  "id": "rabbit",
+  "title": "Rabbit / Latin dance",
+  "frames": 193,
+  "fps": 24.0,
+  "inputs": {
+    "rig": ["work/maxkeys/m11101_tex_ladingwu/rig.json", "5afa3b494e3e5887bea3343eee97abf68deb8b9fccc4638287aa903ae73de684"],
+    "studio": ["work/maxkeys/m11101_tex_ladingwu/studio.json", "5aee7a751d25aac7714c80dfd4b1e9c3c073858bd588d3b99138ccc22963879c"],
+    "motion": ["work/maxkeys/m11101_tex_ladingwu/motion_temporal.npz", "34a57197122026ab76fd5f90a37426c1af6f6c53b510ce5d63492bd40f89118c"],
+    "reading": ["work/maxkeys/m11101_tex_ladingwu/reading.npz", "bae379fa23744c2d44b8e951c01da1ba631b589c4914b91c7ea95f55aca9fcf8"],
+    "evidence": ["work/maxkeys/m11101_tex_ladingwu/contacts_auto.json", "c9a46da90fc382303cd35412e845aaf416495e107e5fc105eb030c73da23cda5"]
+  },
+  "dual_view_conf_min": 0.5,
+  "focus_event": 0,
+  "assumptions": {
+    "scale": "1 m per rig WORLD unit (consistent with the existing detector's multiplication by 100 for cm), not a measurement from footage. The 0.01 armature import scale is ALREADY included in kp/rest_world. Do not multiply by it a second time. Longest rest bounding-box extent 1.497472 world units.",
+    "ground": "Z up, single level plane. rig.ground_z == studio.ground_z == rig.bbox[0][2] (rest mesh bottom), not a recovered target-floor height or slope.",
+    "radii": "Bip001 L/R Foot are ankle-level bone HEADS used by the detector (not toe centers or sole vertices). Radii are rest head-to-ground clearance times scale, rounded to nearest 1 mm. Contact sphere and modeled penetration are not skinned feet/geometry.",
+    "mass": "10 kg nominal TOTAL proxy mass; not measured or estimated. Human-sized dimensions do not identify the mass or inertia of this fictional character.",
+    "friction": "0.8 assumed coefficient of friction; not observed, fitted or validated.",
+    "contact": "Secondary stress test: all 12 'planted' proposals in the archived unreviewed contacts_auto.json, not the edited contact plan. They reflect low smoothed triangulated foot speed (depth sometimes missing), not verified support. Artist keyframe review does not stamp left/right intervals as ground truth. No filling gaps, forced flight in spins or after-dependent choice of events. Focus example = first event in source order on L, chosen before the run; all events reported individually.",
+    "reading": "Selections use the same calibrated post-swap uv supplied to refinement and a fixed dual-view confidence gate. The detector and fit share some image evidence. Pixel residuals are in-sample consistency, not independent anatomical measurements."
+  },
+  "config": {
+    "meters_per_unit": 1.0,
+    "ground_z_m": 0.005241305028455137,
+    "total_mass_kg": 10.0,
+    "friction": 0.8,
+    "feet": {"Bip001 L Foot": 0.043, "Bip001 R Foot": 0.043},
+    "contacts": [
+      {"point": "Bip001 L Foot", "start": 0, "end": 46, "state": "plant"},
+      {"point": "Bip001 L Foot", "start": 55, "end": 58, "state": "plant"},
+      {"point": "Bip001 L Foot", "start": 72, "end": 79, "state": "plant"},
+      {"point": "Bip001 L Foot", "start": 101, "end": 104, "state": "plant"},
+      {"point": "Bip001 L Foot", "start": 113, "end": 123, "state": "plant"},
+      {"point": "Bip001 L Foot", "start": 172, "end": 192, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 0, "end": 3, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 14, "end": 23, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 28, "end": 43, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 73, "end": 79, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 110, "end": 128, "state": "plant"},
+      {"point": "Bip001 R Foot", "start": 172, "end": 192, "state": "plant"}
+    ]
+  }
+}

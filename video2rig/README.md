@@ -16,6 +16,10 @@ made-up known motion, same studio     ── v2r exam ────▶ exam/exam_
 Seedance two-view video               ── v2r animate ─▶ out/<clip>/<clip>.fbx .glb .bvh .blend, lab.mp4, check.json
 ```
 
+## Design proposal: constraints for unfamiliar characters
+
+[通用角色约束：架构与数据契约](docs/general-solver/README.md) · [实施顺序与留出角色验收](docs/general-solver/acceptance.md). The first local, read-only surface scanner is implemented: `v2r scan-surfaces ANIMATED_ASSET --out NEW_DIR` ([usage, coverage and examples](docs/general-solver/scan-surfaces.md)). It does not change animations or the default solver.
+
 ## User-facing studio (动作工坊)
 
 **http://10.0.3.117:8700** (systemd service `video2rig-studio`, code in `studio/`, docs in [studio/README.md](studio/README.md)).
@@ -306,6 +310,13 @@ the upstream identity/consistency checks are unchanged. Standard and plain tempo
 CPU checks: `python tools/test_adaptive_evidence.py` and `python tools/test_occlusion_fallback.py`.
 See the [paired results and limitations](docs/adaptive-evidence.md), including the missing-subtree tests,
 the real clip without motion ground truth, and the two pre-existing missed targets.
+
+## Optional MuJoCo ground-contact preview (CPU, CLI only)
+
+`v2r physics` works on an existing solved motion, before retiming. It uses an explicit per-clip
+plant profile and a metric articulated proxy; no automatic contact inference or default solver
+changes. `--export` optionally bakes a new FBX and checks it by re-importing it in Blender 4.0.2. See
+[MuJoCo trial, setup and limits](docs/mujoco-contact.md).
 
 ## Swing/twist cones from the prepared rig (CLI)
 

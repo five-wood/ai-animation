@@ -1,0 +1,369 @@
+{
+  "sampleIdentical": true,
+  "referenceIdentical": true,
+  "interpretation": "同输入的评测变化不是修复效果。v1.0 的低位候选覆盖不等于 v1.1 的可计分覆盖；没有支撑真值不能断言哪版更准。",
+  "before": {
+    "id": "82000960860445e08ce9d3e1ba4ded5e",
+    "parentId": null,
+    "version": "motionbench-1.0.0-provisional",
+    "mode": "auto",
+    "overall": 77.4,
+    "verdict": "局部高风险，优先复核：足地接触",
+    "contactScore": 0.0,
+    "contactReason": "仅评价有足够时长的足端/显式平面证据。",
+    "candidate": {
+      "name": "ladingwu_temporal.fbx",
+      "clip": "Scene",
+      "frames": 194,
+      "joints": 176,
+      "fps": 23.99999905126704,
+      "sha256": "b7d2357f2a0bc80e6d1a0810edd208e76d9994db53da4395847872c8ef37741d",
+      "sampling": {
+        "format": "fbx",
+        "unit": "auto",
+        "up": "Y",
+        "metersPerUnit": 0.01,
+        "requestedFps": 24.0,
+        "durationSeconds": 8.041666984558105
+      }
+    },
+    "reference": null,
+    "assessedFraction": null,
+    "labeledFraction": null,
+    "ambiguousFraction": null,
+    "assessmentNote": null,
+    "footMasks": {
+      "leftFoot": {
+        "positive": 194,
+        "frames": 194
+      },
+      "rightFoot": {
+        "positive": 117,
+        "frames": 194
+      }
+    },
+    "metrics": [
+      {
+        "name": "支撑带 / 地面",
+        "value": "0.039 / -0.024",
+        "unit": "m",
+        "note": "带宽 max(1.2 cm, 2.6%H)；进入时竖直速度 < max(0.12 m/s, 0.30H/s)，至少 45 ms/2 帧。不按水平速度选支撑。"
+      },
+      {
+        "name": "左足候选支撑占比",
+        "value": 100.0,
+        "unit": "%",
+        "note": "指固定平面附近的竖直平稳样本；不代表测得负载。"
+      },
+      {
+        "name": "左足支撑水平速度 P90",
+        "value": 1.54371,
+        "unit": "m/s",
+        "note": "同一支撑窗固定一个锚点，同覆盖优先足尖；摇滚步、移动平台须复核。"
+      },
+      {
+        "name": "左足窗内最大净漂移",
+        "value": 40.49489,
+        "unit": "cm",
+        "note": "水平位置相对该次支撑起点的最远距离，不混入摆动足。"
+      },
+      {
+        "name": "右足候选支撑占比",
+        "value": 60.30928,
+        "unit": "%",
+        "note": "指固定平面附近的竖直平稳样本；不代表测得负载。"
+      },
+      {
+        "name": "右足支撑水平速度 P90",
+        "value": 1.59867,
+        "unit": "m/s",
+        "note": "同一支撑窗固定一个锚点，同覆盖优先足尖；摇滚步、移动平台须复核。"
+      },
+      {
+        "name": "右足窗内最大净漂移",
+        "value": 32.78528,
+        "unit": "cm",
+        "note": "水平位置相对该次支撑起点的最远距离，不混入摆动足。"
+      }
+    ],
+    "settings": {
+      "category": "performance",
+      "style": "natural",
+      "loop": false,
+      "gravity": 9.81,
+      "floorY": null
+    },
+    "issues": [
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 5,
+        "end": 15,
+        "joint": "Bip001 R Foot",
+        "title": "右足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 0.960 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 23,
+        "end": 33,
+        "joint": "Bip001 R Foot",
+        "title": "右足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 0.714 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 63,
+        "end": 73,
+        "joint": "Bip001 L Foot",
+        "title": "左足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 1.128 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 97,
+        "end": 156,
+        "joint": "Bip001 L Foot",
+        "title": "左足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 2.150 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 147,
+        "end": 177,
+        "joint": "Bip001 R Toe0",
+        "title": "右足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 2.096 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 158,
+        "end": 174,
+        "joint": "Bip001 L Foot",
+        "title": "左足支撑段疑似滑移",
+        "detail": "低位竖直稳定时，足端水平速度达 2.301 m/s；本段参照为静止地面。",
+        "fix": "先确认移动地面、足滚转及根运动；需要锁脚时重设支撑锚点。"
+      }
+    ]
+  },
+  "after": {
+    "id": "1d34d4b0582c410cb6f994e59c03f216",
+    "parentId": "82000960860445e08ce9d3e1ba4ded5e",
+    "version": "motionbench-1.1.0-provisional",
+    "mode": "auto",
+    "overall": null,
+    "verdict": "证据不足，建议人工复核",
+    "contactScore": 0.0,
+    "contactReason": "本次只测 51/388 个足帧；支撑是平地运动学假设，不是负载真值；按腿足尺度、垂直履历、对侧/重心及足段旋转判窗。另列原始近地与旧口径。 63/388 个足帧有未判明的近地运动，不能把未测区当作无滑步。",
+    "candidate": {
+      "name": "ladingwu_temporal.fbx",
+      "clip": "Scene",
+      "frames": 194,
+      "joints": 176,
+      "fps": 23.99999905126704,
+      "sha256": "b7d2357f2a0bc80e6d1a0810edd208e76d9994db53da4395847872c8ef37741d",
+      "sampling": {
+        "format": "fbx",
+        "unit": "auto",
+        "up": "Y",
+        "metersPerUnit": 0.01,
+        "requestedFps": 24.0,
+        "durationSeconds": 8.041666984558105
+      }
+    },
+    "reference": null,
+    "assessedFraction": 0.131443,
+    "labeledFraction": null,
+    "ambiguousFraction": 0.453608,
+    "assessmentNote": "支撑是平地运动学假设，不是负载真值；按腿足尺度、垂直履历、对侧/重心及足段旋转判窗。另列原始近地与旧口径。 63/388 个足帧有未判明的近地运动，不能把未测区当作无滑步。",
+    "footMasks": {
+      "leftFoot": {
+        "positive": 28,
+        "frames": 194
+      },
+      "rightFoot": {
+        "positive": 25,
+        "frames": 194
+      }
+    },
+    "metrics": [
+      {
+        "name": "支撑辨识 / 地面",
+        "value": "自动证据 / -0.024",
+        "unit": "m",
+        "note": "先判状态、再在同一实测锚窗独立测滑；原始近地及 v1.0 基线不等于承重，不进滑步分。"
+      },
+      {
+        "name": "左足近地带 / 腿长 / 足长",
+        "value": "0.60 / 14.5 / 8.8",
+        "unit": "cm",
+        "note": "进入带=max(1 mm,0.014×腿长+0.045×足长)，退出带1.55倍；还需足够独立支撑证据。缺关节使用注明的尺度代理，不虚构锚。"
+      },
+      {
+        "name": "左足可评分支撑占比",
+        "value": 13.40206,
+        "unit": "%",
+        "note": "只计进入滑步评分的固定支点窗；不是负载测量或整片可信度。"
+      },
+      {
+        "name": "左足支撑水平速度 P90",
+        "value": 0.26765,
+        "unit": "m/s",
+        "note": "仅在所选足/趾的同一可评分区间内差分；不选速度最小点。"
+      },
+      {
+        "name": "左足窗内最大净漂移",
+        "value": 3.82495,
+        "unit": "cm",
+        "note": "连续固定同一实测锚时，距起点的最远水平位移；只在换实际锚或释放/未知时重置。plant↔pivot 标签切换不清零。"
+      },
+      {
+        "name": "左足旧近地候选占比 / 最大净漂移",
+        "value": "100.0 / 40.49",
+        "unit": "% / cm",
+        "note": "冻结 v1.0 的身高宽带与单锚。仅作旧判法诊断对照，不加入新分。"
+      },
+      {
+        "name": "右足近地带 / 腿长 / 足长",
+        "value": "0.60 / 14.5 / 8.8",
+        "unit": "cm",
+        "note": "进入带=max(1 mm,0.014×腿长+0.045×足长)，退出带1.55倍；还需足够独立支撑证据。缺关节使用注明的尺度代理，不虚构锚。"
+      },
+      {
+        "name": "右足可评分支撑占比",
+        "value": 12.8866,
+        "unit": "%",
+        "note": "只计进入滑步评分的固定支点窗；不是负载测量或整片可信度。"
+      },
+      {
+        "name": "右足支撑水平速度 P90",
+        "value": 0.15995,
+        "unit": "m/s",
+        "note": "仅在所选足/趾的同一可评分区间内差分；不选速度最小点。"
+      },
+      {
+        "name": "右足窗内最大净漂移",
+        "value": 2.77774,
+        "unit": "cm",
+        "note": "连续固定同一实测锚时，距起点的最远水平位移；只在换实际锚或释放/未知时重置。plant↔pivot 标签切换不清零。"
+      },
+      {
+        "name": "右足旧近地候选占比 / 最大净漂移",
+        "value": "60.3 / 32.79",
+        "unit": "% / cm",
+        "note": "冻结 v1.0 的身高宽带与单锚。仅作旧判法诊断对照，不加入新分。"
+      }
+    ],
+    "settings": {
+      "category": "performance",
+      "style": "natural",
+      "loop": false,
+      "gravity": 9.81,
+      "floorY": null,
+      "contactMode": "auto",
+      "contactSpans": []
+    },
+    "issues": [
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 42,
+        "end": 45,
+        "joint": "Bip001 L Toe0",
+        "title": "左足支点窗疑似滑移",
+        "detail": "pivot：固定锚窗内速度 0.145 m/s、距本窗起点 2.5 cm；以静止地面为条件，不是承重真值。",
+        "fix": "回放此窗，核对支点、移动地面和意图；若确应固定，再调整 IK 或根运动。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 46,
+        "end": 49,
+        "joint": "",
+        "title": "左足未判明的近地运动（非滑步定论）",
+        "detail": "有可观的原始近地位移，但这段缺少独立固定支点证据或有效标注；没有按静止脚扣分，也不能据此通过。",
+        "fix": "查看原始踝/趾速度、对侧和骨盆；标注固定、绕点、滑行或摆动意图后复评。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 60,
+        "end": 60,
+        "joint": "Bip001 L Toe0",
+        "title": "左足支点窗疑似滑移",
+        "detail": "pivot：固定锚窗内速度 0.880 m/s、距本窗起点 3.7 cm；以静止地面为条件，不是承重真值。",
+        "fix": "回放此窗，核对支点、移动地面和意图；若确应固定，再调整 IK 或根运动。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 65,
+        "end": 70,
+        "joint": "",
+        "title": "左足未判明的近地运动（非滑步定论）",
+        "detail": "有可观的原始近地位移，但这段缺少独立固定支点证据或有效标注；没有按静止脚扣分，也不能据此通过。",
+        "fix": "查看原始踝/趾速度、对侧和骨盆；标注固定、绕点、滑行或摆动意图后复评。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 72,
+        "end": 80,
+        "joint": "Bip001 L Toe0",
+        "title": "左足支点窗疑似滑移",
+        "detail": "pivot：固定锚窗内速度 0.035 m/s、距本窗起点 3.8 cm；以静止地面为条件，不是承重真值。",
+        "fix": "回放此窗，核对支点、移动地面和意图；若确应固定，再调整 IK 或根运动。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 81,
+        "end": 87,
+        "joint": "",
+        "title": "左足未判明的近地运动（非滑步定论）",
+        "detail": "有可观的原始近地位移，但这段缺少独立固定支点证据或有效标注；没有按静止脚扣分，也不能据此通过。",
+        "fix": "查看原始踝/趾速度、对侧和骨盆；标注固定、绕点、滑行或摆动意图后复评。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 115,
+        "end": 124,
+        "joint": "Bip001 R Toe0",
+        "title": "右足支点窗疑似滑移",
+        "detail": "pivot：固定锚窗内速度 0.087 m/s、距本窗起点 2.8 cm；以静止地面为条件，不是承重真值。",
+        "fix": "回放此窗，核对支点、移动地面和意图；若确应固定，再调整 IK 或根运动。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 151,
+        "end": 164,
+        "joint": "",
+        "title": "右足未判明的近地运动（非滑步定论）",
+        "detail": "有可观的原始近地位移，但这段缺少独立固定支点证据或有效标注；没有按静止脚扣分，也不能据此通过。",
+        "fix": "查看原始踝/趾速度、对侧和骨盆；标注固定、绕点、滑行或摆动意图后复评。"
+      },
+      {
+        "dimension": "contact",
+        "severity": "warning",
+        "start": 172,
+        "end": 180,
+        "joint": "",
+        "title": "右足未判明的近地运动（非滑步定论）",
+        "detail": "有可观的原始近地位移，但这段缺少独立固定支点证据或有效标注；没有按静止脚扣分，也不能据此通过。",
+        "fix": "查看原始踝/趾速度、对侧和骨盆；标注固定、绕点、滑行或摆动意图后复评。"
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>基准样本 · MotionBench</title><link rel="icon" href="/static/brand.svg">
+  <style>
+    *{box-sizing:border-box}body{margin:0;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;background:#f5f6f8;color:#202635}main{max-width:1060px;margin:auto;padding:0 clamp(16px,5vw,60px) 65px}nav{display:flex;justify-content:space-between;gap:16px;align-items:center;height:70px;border-bottom:1px solid #d6d9e1}nav strong{font-size:17px;display:flex;align-items:center;gap:10px}nav img{width:24px}a{color:#4745a7;text-decoration:none}a:hover{text-decoration:underline}header{padding:36px 0 24px}header small,.meta{color:#666b7a;font:600 11px ui-monospace,monospace;letter-spacing:.12em}h1{font-size:clamp(28px,6vw,44px);margin:.2em 0;line-height:1.25}p{margin:.55em 0;color:#566171}.actions{display:flex;gap:15px;align-items:center;flex-wrap:wrap;margin-top:20px}.primary,button{font:600 14px system-ui;border:0;border-radius:7px;cursor:pointer;padding:10px 15px}.primary{color:white;background:#5351b9}button{color:#353266;background:#e8e8f5}button:hover,.primary:hover{filter:brightness(.95)}button:disabled{cursor:wait;opacity:.65}#matrix{display:grid;gap:12px}.sample{background:white;border:1px solid #dadce4;border-radius:12px;padding:18px;display:grid;grid-template-columns:46px minmax(0,1fr) minmax(140px,auto);align-items:start;gap:15px}.idx{display:grid;place-items:center;background:#efeffb;color:#5049ae;font:650 14px ui-monospace,monospace;aspect-ratio:1;border-radius:10px}.sample h2{margin:0;font-size:18px}.sample .detail,.annotation{font-size:13px}.sample .result{font:600 12px/1.6 system-ui;color:#514b93;text-align:right;white-space:pre-line}.sample a{font-weight:600}.links{display:flex;flex-direction:column;align-items:flex-end;gap:6px}.event{display:block;color:#6c647c;font-size:12px}.annotation{margin-top:7px}.annotation summary{cursor:pointer;color:#4c4968}.annotation ul{margin:4px 0;padding-left:22px}.status,footer{font-size:13px;color:#606b77}footer{margin-top:20px}@media(max-width:600px){.sample{grid-template-columns:30px minmax(0,1fr);gap:9px}.links{grid-column:2;align-items:flex-start}.sample .result{text-align:left}nav{height:56px}}
+  </style>
+</head>
+<body><main>
+  <nav><strong><img src="/static/brand.svg" alt="">MotionBench</strong><a href="/">← 返回工作台</a></nav>
+  <header>
+    <small>BENCHMARK LIBRARY</small><h1>基准样本</h1>
+    <p>用同一副骨架的正反例核对规则：转身时脚尖能否钉住？贴地挪步是否真的要求锁脚？先看自动评测，再把有标注的合成片段按作者意图重算。</p>
+    <div class="actions"><a id="download" class="primary" href="/api/benchmark-suite.zip" download>下载 BVH 与清单</a><button id="run" type="button" disabled>运行全部基准</button><a href="/contact-validation">接触规则验证 →</a><a href="/spec">评分规范 ↗</a></div>
+  </header>
+  <p class="status" id="status" role="status">载入基准清单…</p><div id="matrix"></div>
+  <footer>标注来自合成动作的设计，不是测力真值，也不会自动应用到上传的动画。帧号从 0 开始，区间包含首尾。样本相互对照，不按总分排名；此页试算不写入资产历史。</footer>
+</main><script type="module" src="/static/cases.js"></script></body>
+</html>

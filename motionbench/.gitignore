@@ -1,0 +1,3 @@
+# Local evaluations and temporary SQLite/WAL files
+/data/
+/verification/local-*.json

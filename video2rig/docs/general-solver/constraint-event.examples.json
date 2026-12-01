@@ -1,0 +1,27 @@
+[
+  {
+    "version": "v2r.constraint-event/1", "id": "example-two-surfaces",
+    "inputs": {"asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "clip_evidence": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "baseline": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "policy": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+    "source_span": [20, 26], "subject": {"mesh_id": 0, "patch_id": 12}, "target": {"patch": {"mesh_id": 1, "patch_id": 4}},
+    "relation": "penetration", "action": "solve",
+    "evidence": [{"kind": "dcc_surface", "group": "surface-replay", "ref": "synthetic/witness/edge-face-07"}, {"kind": "rig_fact", "group": "asset", "ref": "synthetic/bind/envelopes-disjoint"}],
+    "reason": "虚构例：非相邻表面真交叉，绑定时分离；接近前侧别和可用自由度均明确。"
+  },
+  {
+    "version": "v2r.constraint-event/1", "id": "example-pivot",
+    "inputs": {"asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "clip_evidence": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "baseline": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "policy": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+    "source_span": [37, 44], "subject": {"mesh_id": 0, "patch_id": 8}, "target": {"environment_surface_id": 0},
+    "relation": "pivot", "action": "solve", "alternatives": ["plant", "glide"],
+    "evidence": [{"kind": "image", "group": "capture-01", "ref": "synthetic/surface-track/08"}, {"kind": "scene_fact", "group": "authored-scene", "ref": "synthetic/surfaces/static-plane"}],
+    "anchor": {"source_face": 137, "barycentric": [0.2, 0.3, 0.5], "target_local_xyz": [0.12, 0.07, 0.0], "target_units": "m"},
+    "reason": "虚构例：局部表面点稳定，其余点绕它旋转；不锁整个片的朝向。"
+  },
+  {
+    "version": "v2r.constraint-event/1", "id": "example-abstention",
+    "inputs": {"asset": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "clip_evidence": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "baseline": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "policy": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+    "source_span": [55, 61], "subject": {"mesh_id": 0, "patch_id": 19}, "target": {"environment_surface_id": 0},
+    "relation": "unknown", "action": "abstain", "alternatives": ["pivot", "glide", "swing"],
+    "evidence": [{"kind": "kinematic_prior", "group": "baseline-fit", "ref": "synthetic/near-plane"}, {"kind": "missing", "group": "capture-01", "ref": "synthetic/no-visible-material-anchor"}],
+    "reason": "虚构例：近地但没有可靠支点；不加位置锚，也不宣布腾空。"
+  }
+]
